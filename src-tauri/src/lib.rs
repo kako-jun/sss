@@ -22,6 +22,7 @@ pub mod shared;
 pub mod startup_error;
 pub mod startup_ui;
 pub mod thumbnail;
+pub mod window_size;
 pub mod window_titlebar;
 
 use asset_scope::startup_allow_dirs;
@@ -35,7 +36,12 @@ use tauri::Manager;
 
 /// Tauri アプリを起動する。
 pub fn run() {
-    tauri::Builder::default()
+    let is_wayland = window_size::is_wayland_session();
+    let mut builder = tauri::Builder::default();
+    if is_wayland {
+        builder = builder.plugin(window_size::plugin());
+    }
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
@@ -43,12 +49,10 @@ pub fn run() {
         // 起動時に復元する。VISIBLE は対象外（非表示のまま復元される事故を避ける）。
         // 保存先ディスプレイが外れていれば位置は復元されずOSの既定位置に出る
         // （プラグイン側が実在モニタとの交差を確認する）。
+        // #169: Linux の Wayland ではサイズだけ window_size が保存・復元する。
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all()
-                        & !tauri_plugin_window_state::StateFlags::VISIBLE,
-                )
+                .with_state_flags(window_size::window_state_flags(is_wayland))
                 .build(),
         )
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -60,12 +64,15 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
-        .setup(|app| {
+        .setup(move |app| {
             // #164: Wayland では装飾なしで作ったウィンドウに後から装飾を付けても空の帯しか
             // 出ないため、ウィンドウモード用のネイティブなタイトルバー（GtkHeaderBar）を
             // 先に入れておく。X11・Windows・macOS では何もしない（詳細は window_titlebar.rs）。
             if let Some(window) = app.get_webview_window("main") {
                 window_titlebar::install_native_titlebar(&window);
+                if is_wayland {
+                    window_size::restore_and_track(&window);
+                }
             }
 
             // スクリーンセーバーとディスプレイスリープを抑制（クロスプラットフォーム対応）
