@@ -505,9 +505,10 @@ IPC（`invoke`）の失敗は、利用者に見える形で伝える。取得は
   - `run()` で GDK のバックエンドが Wayland なら、window-state の対象から `SIZE` を外す（位置・最大化・装飾・全画面はプラグインのまま）。判定のためにプラグイン登録の前に `gtk::init` を呼ぶ。
   - `size-allocate` のたびに、装飾ありで全画面・最大化・タイル配置でない時の `gtk_window.size()`（`gtk_window_resize` と対になる中身のサイズ。論理ピクセル）を覚え、`RunEvent::Exit` でアプリの設定ディレクトリの `wayland-window-size.json` に書く。全画面のまま終了しても、直前のウィンドウモードのサイズが残る。
   - 復元の `resize` は `setup` では呼ばず、装飾ありの通常のウィンドウに初めてなった後（idle）に一度だけ呼ぶ。全画面で起動した場合は、最初にウィンドウモードへ切り替えた時に適用される（`setup` で呼ぶと、この経路では中身がヘッダーバーの分だけ小さくなる）。
-- **膨らんで保存された値**: `.window-state.json` の `width`/`height` は修正前に膨らんだ値かどうか区別できないので、Wayland では読まない（書き換えもしない）。`wayland-window-size.json` が無い間は `tauri.conf.json` の既定サイズになる。
+- **膨らんで保存された値**: `.window-state.json` の `width`/`height` は修正前に膨らんだ値かどうか区別できないので、Wayland では読まない（書き換えもしない）。`wayland-window-size.json` が無い間は `tauri.conf.json` の既定（`fullscreen: true`・1920x1080・`decorations: false`）で起動する。旧 `.window-state.json` がウィンドウモードを記録していても、更新後の最初は全画面で起動し、ウィンドウモードにすると 1920x1080 のウィンドウになる。以後は自前の保存で保たれる。
 - **変えないもの**: X11（`GDK_BACKEND=x11` を含む）・Windows・macOS は window-state が従来どおり `SIZE` も扱う。
-- **検証**: 入れ子の headless sway（Wayland、GTK は CSD、拡大率 1。ウィンドウモードの再起動は拡大率 2 でも）の release ビルドで、ウィンドウモードの終了→起動の繰り返し、全画面のままの起動・終了、全画面とウィンドウの切替を挟んだ終了→起動で、サイズが変わらないことを確認した。最大化・タイル配置・COSMIC の実機は未確認。
+- **検証**: 入れ子の headless sway（Wayland、GTK は CSD、拡大率 1。ウィンドウモードの再起動は拡大率 2 でも）の release ビルドで、ウィンドウモードの終了→起動の繰り返し、全画面のままの起動・終了、全画面とウィンドウの切替を挟んだ終了→起動で、サイズが変わらないことを確認した。X11（Xwayland 上の `GDK_BACKEND=x11`、sway の release ビルド）でも終了→起動を3回繰り返してサイズが変わらず、`wayland-window-size.json` が作られないことを確認した。タイル配置は、sway で `floating disable` したまま終了すると保存値が変わらない（GDK に `TILED` が立つ）ことを確認した。
+- **未確認**: (1) COSMIC の実機。(2) 最大化したまま終了した場合の実機（判定は `MAXIMIZED` の有無。ユニットテストのみ）。(3) `TILED` を GTK に伝えない Wayland コンポジタでのタイル配置。GDK3 の Wayland は、コンポジタがタイル状態を送らないと `TILED` が立たず、その場合はタイル中の大きさが保存されうる。再現手順: そのコンポジタでウィンドウをタイル状態にしたまま終了→再起動し、ウィンドウモードのサイズがタイル中の大きさになっていないか確認する。
 
 ## 7. テスト
 

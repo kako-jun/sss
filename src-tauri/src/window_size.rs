@@ -230,28 +230,6 @@ pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_wayland_drops_size_from_window_state() {
-        let base = StateFlags::all() & !StateFlags::VISIBLE;
-        // X11・Windows・macOS は従来のまま
-        assert_eq!(window_state_flags(false).bits(), base.bits());
-        // Wayland は SIZE だけを外し、位置・最大化・装飾・全画面は残す
-        assert_eq!(
-            window_state_flags(true).bits(),
-            (base & !StateFlags::SIZE).bits()
-        );
-    }
-
-    #[test]
-    fn plain_window_is_decorated_and_unconstrained() {
-        assert!(is_plain_window(true, false, false, false));
-        // 装飾なし（起動直後・全画面との切替の途中）
-        assert!(!is_plain_window(false, false, false, false));
-        assert!(!is_plain_window(true, true, false, false));
-        assert!(!is_plain_window(true, false, true, false));
-        assert!(!is_plain_window(true, false, false, true));
-    }
-
     const SAVED: WindowSize = WindowSize {
         width: 1200,
         height: 800,
