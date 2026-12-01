@@ -92,19 +92,32 @@ impl SizeTracker {
     }
 }
 
-/// 保存したサイズを読む。ファイルが無い・壊れている・0 以下の値なら `None`。
+/// 復元するサイズの上限（論理ピクセル）。壊れた・書き換えられた巨大な値でウィンドウを
+/// 作らないための防御。下限は `tauri.conf.json` の minWidth/minHeight が効く。
+pub const MAX_DIMENSION: i32 = 16384;
+
+/// 保存したサイズを読む。ファイルが無い・壊れている・0 以下や [`MAX_DIMENSION`] 超の値なら `None`。
 pub fn load(path: &Path) -> Option<WindowSize> {
     let bytes = std::fs::read(path).ok()?;
     let size: WindowSize = serde_json::from_slice(&bytes).ok()?;
-    (size.width > 0 && size.height > 0).then_some(size)
+    let ok = |v: i32| (1..=MAX_DIMENSION).contains(&v);
+    (ok(size.width) && ok(size.height)).then_some(size)
 }
 
-/// サイズを保存する。
+/// サイズを保存する。一時ファイルに書いてから rename し、途中で失敗しても既存の値を壊さない。
 pub fn save(path: &Path, size: WindowSize) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, serde_json::to_vec(&size)?)
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    let result =
+        std::fs::write(&tmp, serde_json::to_vec(&size)?).and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// この起動の GDK バックエンドが Wayland か。プラグインの登録（イベントループ作成の前）で
@@ -281,28 +294,153 @@ mod tests {
         assert_eq!(tracker.current(), Some(SAVED));
     }
 
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("sss-ws-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn saved_size_round_trips() {
-        let dir = std::env::temp_dir().join(format!("sss-window-size-{}", std::process::id()));
+        let dir = temp_dir("roundtrip");
         let path = dir.join("nested").join(FILE_NAME);
-        let size = WindowSize {
-            width: 1200,
-            height: 800,
-        };
-        save(&path, size).unwrap();
-        assert_eq!(load(&path), Some(size));
-
-        // 壊れた内容・0 以下の値は使わない
-        for bad in [
-            "",
-            "{",
-            r#"{"width":0,"height":800}"#,
-            r#"{"width":1200,"height":-1}"#,
-        ] {
-            std::fs::write(&path, bad).unwrap();
-            assert_eq!(load(&path), None, "{bad}");
-        }
+        save(&path, SAVED).unwrap();
+        assert_eq!(load(&path), Some(SAVED));
+        // 上書きしても一時ファイルは残らない
+        save(&path, OTHER).unwrap();
+        assert_eq!(load(&path), Some(OTHER));
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1
+        );
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(load(&path), None);
+    }
+
+    #[test]
+    fn load_rejects_missing_broken_and_out_of_range() {
+        let dir = temp_dir("load-bad");
+        let path = dir.join(FILE_NAME);
+        assert_eq!(load(&path), None, "missing");
+        let max = MAX_DIMENSION;
+        let over = MAX_DIMENSION + 1;
+        let bad = [
+            "".to_string(),
+            "{".to_string(),
+            "null".to_string(),
+            "[]".to_string(),
+            "{}".to_string(),
+            r#"{"width":1200}"#.to_string(),
+            r#"{"width":0,"height":800}"#.to_string(),
+            r#"{"width":1200,"height":0}"#.to_string(),
+            r#"{"width":1200,"height":-1}"#.to_string(),
+            r#"{"width":-1200,"height":-800}"#.to_string(),
+            r#"{"width":"1200","height":"800"}"#.to_string(),
+            r#"{"width":1200.5,"height":800}"#.to_string(),
+            r#"{"width":null,"height":800}"#.to_string(),
+            r#"{"width":NaN,"height":800}"#.to_string(),
+            r#"{"width":1e400,"height":800}"#.to_string(),
+            r#"{"width":2147483648,"height":800}"#.to_string(),
+            r#"{"width":99999999999999999999,"height":800}"#.to_string(),
+            format!(r#"{{"width":{over},"height":800}}"#),
+            format!(r#"{{"width":1200,"height":{over}}}"#),
+            format!(r#"{{"width":{},"height":800}}"#, i32::MAX),
+        ];
+        for b in &bad {
+            std::fs::write(&path, b).unwrap();
+            assert_eq!(load(&path), None, "{b}");
+        }
+        // バイナリ・不正な UTF-8
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(load(&path), None);
+        // 境界値と余分なキーは受け入れる
+        std::fs::write(&path, format!(r#"{{"width":1,"height":{max},"x":5}}"#)).unwrap();
+        assert_eq!(
+            load(&path),
+            Some(WindowSize {
+                width: 1,
+                height: max
+            })
+        );
+        // 読めない場所（ディレクトリ）も None
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(load(&path), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn save_failure_is_reported_and_keeps_existing_value() {
+        let dir = temp_dir("save-fail");
+        // 親ディレクトリが通常のファイル
+        let blocker = dir.join("file");
+        std::fs::write(&blocker, "x").unwrap();
+        assert!(save(&blocker.join(FILE_NAME), SAVED).is_err());
+
+        // 保存先がディレクトリ: rename に失敗し、一時ファイルを残さない
+        let target = dir.join(FILE_NAME);
+        std::fs::create_dir(&target).unwrap();
+        assert!(save(&target, SAVED).is_err());
+        assert!(!dir.join(format!("{FILE_NAME}.tmp")).exists());
+
+        // 一時ファイルの場所が塞がれて失敗しても、既存の値は壊れない
+        let ok_path = dir.join("ok").join(FILE_NAME);
+        save(&ok_path, SAVED).unwrap();
+        std::fs::create_dir(dir.join("ok").join(format!("{FILE_NAME}.tmp"))).unwrap();
+        assert!(save(&ok_path, OTHER).is_err());
+        assert_eq!(load(&ok_path), Some(SAVED));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn plain_window_truth_table_is_exhaustive() {
+        for bits in 0..16u8 {
+            let (d, f, m, t) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0);
+            assert_eq!(
+                is_plain_window(d, f, m, t),
+                bits == 1,
+                "decorated={d} fullscreen={f} maximized={m} tiled={t}"
+            );
+        }
+    }
+
+    #[test]
+    fn window_state_flags_keep_other_flags_and_never_visible() {
+        for wayland in [false, true] {
+            let f = window_state_flags(wayland);
+            assert!(!f.contains(StateFlags::VISIBLE));
+            for keep in [
+                StateFlags::POSITION,
+                StateFlags::MAXIMIZED,
+                StateFlags::DECORATIONS,
+                StateFlags::FULLSCREEN,
+            ] {
+                assert!(f.contains(keep), "wayland={wayland} {keep:?}");
+            }
+            assert_eq!(f.contains(StateFlags::SIZE), !wayland);
+        }
+    }
+
+    #[test]
+    fn restore_is_applied_exactly_once() {
+        let mut tracker = SizeTracker::new(Some(SAVED));
+        assert_eq!(tracker.observe(true, OTHER), Some(SAVED));
+        for _ in 0..5 {
+            assert_eq!(tracker.observe(true, OTHER), None);
+        }
+        // 全画面を挟んで通常に戻っても再適用しない
+        assert_eq!(tracker.observe(false, SAVED), None);
+        assert_eq!(tracker.observe(true, OTHER), None);
+        assert_eq!(tracker.current(), Some(OTHER));
+    }
+
+    #[test]
+    fn restore_waits_through_many_non_plain_events() {
+        let mut tracker = SizeTracker::new(Some(SAVED));
+        for _ in 0..10 {
+            assert_eq!(tracker.observe(false, OTHER), None);
+        }
+        assert_eq!(tracker.observe(true, OTHER), Some(SAVED));
     }
 }
