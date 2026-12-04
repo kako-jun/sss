@@ -156,10 +156,17 @@ describe('buildDisplayCountOptions structure (#67)', () => {
       const builderOpts = spy.mock.calls[0][0] as unknown as {
         size?: unknown;
         radius?: unknown;
+        disp?: {
+          fill?: { unit?: unknown; values?: unknown };
+        };
       };
       // 棒幅はスロットの 52%・最大 56px、角丸はデータ端だけ半径 0.5（基線側は 0）。
       expect(builderOpts.size).toEqual([0.52, 56]);
       expect(builderOpts.radius).toEqual([0.5, 0]);
+      // グラデーション facet の結線も固定する: disp.fill が無い／unit が変わると
+      // 棒ごとのグラデーション塗りが silently 落ちる。
+      expect(builderOpts.disp?.fill?.unit).toBe(3);
+      expect(builderOpts.disp?.fill?.values).toBe(barFillValues);
     } finally {
       spy.mockRestore();
     }
@@ -376,14 +383,29 @@ describe('barFillValues (#67)', () => {
     return {
       data: [[], data],
       ctx,
-      // y: 1 file = 10px、基線は y=200。
-      valToPos: (val: number) => 200 - val * 10,
+      // y: 1 file = 10px、基線は y=200。引数を記録し、canvas 実ピクセル指定
+      // (value, 'y', true) で呼ばれたことをテスト側で固定できるようにする。
+      valToPos: vi.fn((val: number) => 200 - val * 10),
     } as unknown as uPlot;
   }
 
+  type ValToPosMock = { mock: { calls: unknown[][] } };
+  const valToPosCalls = (u: uPlot): unknown[][] =>
+    (u as unknown as { valToPos: ValToPosMock }).valToPos.mock.calls;
+
   it('builds one gradient per non-null bin, each from that bin top to the baseline, in order', () => {
     const ctx = fakeCtx();
-    const values = barFillValues(fakeFacetPlot([2, null, 5], ctx), 1);
+    const plot = fakeFacetPlot([2, null, 5], ctx);
+    const values = barFillValues(plot, 1);
+
+    // 基線（0）と各非 null ビンの値はすべて canvas 実ピクセル座標で引く:
+    // (value, 'y', true)。第3引数 true が落ちて CSS px になると勾配がずれる。
+    // null ビンは valToPos を呼ばない。
+    expect(valToPosCalls(plot)).toEqual([
+      [0, 'y', true],
+      [2, 'y', true],
+      [5, 'y', true],
+    ]);
 
     expect(ctx.createLinearGradient.mock.calls).toEqual([
       [0, 180, 0, 200],
