@@ -55,22 +55,29 @@ function barGradient(u: uPlot, topY: number, baseY: number): CanvasGradient {
 }
 
 /**
- * 棒ごとの塗り（uPlot bars ビルダーの disp.fill）。棒ごとに「その棒の上端 → 基線」の
- * グラデーションを作ることで、全棒が同じ 0.62 → 0.26 の勾配を持つ（プロット全体で
- * 1本のグラデーションを共有すると短い棒ほど暗く沈んでしまう）。
+ * 棒ごとの塗りを data の並びどおりに返す（uPlot bars ビルダーの disp.fill）。
+ * 棒ごとに「その棒の上端 → 基線」のグラデーションを作ることで、全棒が同じ
+ * 0.62 → 0.26 の勾配を持つ（プロット全体で1本のグラデーションを共有すると
+ * 短い棒ほど暗く沈んでしまう）。欠損・0 件・canvas 無しではグラデーションを
+ * 作らず単色（barTop）を返す（高さ 0 の棒に同一点のグラデーションを作っても
+ * 何も描かれないため）。
+ */
+export function barFillValues(u: uPlot, seriesIdx: number): (CanvasGradient | string)[] {
+  const data = u.data[seriesIdx] as readonly (number | null)[];
+  const baseY = u.valToPos(0, 'y', true);
+  return data.map((files) => {
+    if (files == null || files <= 0 || !u.ctx) return INK.barTop;
+    return barGradient(u, u.valToPos(files, 'y', true), baseY);
+  });
+}
+
+/**
  * 型定義上の facet 値は string | number | boolean のみだが、実行時は Map のキーとして
  * そのまま ctx.fillStyle に渡されるため CanvasGradient が使える。
  */
 const barFillFacet = {
   unit: 3, // BarsPathBuilderFacetUnit.Color
-  values: (u: uPlot, seriesIdx: number) => {
-    const data = u.data[seriesIdx] as readonly (number | null)[];
-    const baseY = u.valToPos(0, 'y', true);
-    return data.map((files) => {
-      if (files == null || !u.ctx) return INK.barTop;
-      return barGradient(u, u.valToPos(files, 'y', true), baseY);
-    });
-  },
+  values: barFillValues,
 } as unknown as uPlot.Series.BarsPathBuilderFacet;
 
 /** 平均値の破線と直接ラベル、基線、棒のエッジ線、極小ビンの最小高さマーカーを canvas に重ね描きする。 */
@@ -93,7 +100,11 @@ function drawOverlay(u: uPlot, stats: DisplayStats, locale: Locale): void {
 
   // 極小ビン: 線形スケールのまま高さ 1px 未満に潰れる棒に「存在する」印を付ける。
   const slot = u.valToPos(1, 'x', true) - u.valToPos(0, 'x', true);
-  const barW = Math.min(slot * BAR_SIZE[0], BAR_SIZE[1] * r);
+  // uPlot 本体は棒幅に 1 デバイス px の下限を置くので、重ね描き側も下限を揃える。
+  // ただしスロットが約 2px まで詰まると uPlot は隙間を 0 にして棒がスロット幅
+  // いっぱいに広がる。そこまでは再現せず、その極端なビン数では重ね描きの印が
+  // 棒より僅かに細くなる差異を受け入れる。
+  const barW = Math.max(1 * r, Math.min(slot * BAR_SIZE[0], BAR_SIZE[1] * r));
   for (const bin of stats.bins) {
     if (bin.files <= 0) continue;
     if (baseY - u.valToPos(bin.files, 'y', true) >= MIN_BAR_PX * r) continue;
@@ -102,17 +113,26 @@ function drawOverlay(u: uPlot, stats: DisplayStats, locale: Locale): void {
     ctx.fillRect(cx - barW / 2, baseY - MIN_BAR_PX * r, barW, MIN_BAR_PX * r);
   }
 
-  // データ端のエッジ線: 角丸（半径 = 棒幅の半分）で頂点付近はほぼ平らになるため、
-  // 頂点の真下に棒幅の半分だけの短い 1px 線を引く（全幅に引くと角丸の外へはみ出す）。
+  // データ端のエッジ線: データ端は半径 R の円弧（半円）なので、頂点付近で棒の
+  // 実幅はほぼ 0 に潰れる。線の半長は円の弦で決める: 頂点から深さ d の位置での
+  // 半幅は √(R² − (R − d)²)。R は uPlot の rect() と同じく棒幅の半分と棒高の
+  // 半分の小さい方（背の高い棒では半円、極小ビンでは高さで頭打ちになる）。
+  // 線は頂点の r/2 下に中心を持ち幅 r があるため、d = r（中心 + 半幅）で評価する。
+  // 一律に棒幅の 1/4 で引くと、太い棒では線の両端が円弧の外へはみ出してしまう。
   ctx.strokeStyle = INK.barEdge;
+  // §Charts のとおり意図的にちょうど 1 CSS px（= r デバイス px）。基線・平均線の
+  // Math.max(1, Math.round(r)) のような丸めはしない。
   ctx.lineWidth = r;
   ctx.beginPath();
   for (const bin of stats.bins) {
     if (bin.files <= 0) continue;
     const topY = Math.min(u.valToPos(bin.files, 'y', true), baseY - MIN_BAR_PX * r);
     const cx = u.valToPos(bin.count, 'x', true);
-    ctx.moveTo(cx - barW / 4, topY + r / 2);
-    ctx.lineTo(cx + barW / 4, topY + r / 2);
+    const R = Math.min(barW / 2, (baseY - topY) / 2);
+    const d = Math.min(r, R);
+    const halfLen = Math.min(Math.sqrt(R * R - (R - d) * (R - d)), barW / 2);
+    ctx.moveTo(cx - halfLen, topY + r / 2);
+    ctx.lineTo(cx + halfLen, topY + r / 2);
   }
   ctx.stroke();
 
