@@ -28,6 +28,8 @@ describe('buildDisplayCountOptions structure (#67)', () => {
     const opts = buildDisplayCountOptions(stats, 480, 'ja');
     expect(opts.width).toBe(480);
     expect(opts.height).toBe(CHART_HEIGHT);
+    expect(CHART_HEIGHT).toBe(200);
+    expect(opts.padding).toEqual([20, 8, 0, 0]);
   });
 
   it('hides the legend because there is a single series', () => {
@@ -53,7 +55,8 @@ describe('buildDisplayCountOptions structure (#67)', () => {
   it('labels the series and axes with the current language', () => {
     const opts = buildDisplayCountOptions(stats, 480, 'ja');
     expect(opts.series.map((s) => s.label)).toEqual(['表示回数', 'ファイル数']);
-    expect(opts.axes!.map((a) => a.label)).toEqual(['表示回数', 'ファイル数']);
+    // Y 軸タイトルは出さない（グラフタイトルが系列名を兼ねる）。
+    expect(opts.axes!.map((a) => a.label)).toEqual(['表示回数', undefined]);
   });
 
   it('follows a language switch when the options are rebuilt', () => {
@@ -89,9 +92,12 @@ describe('buildDisplayCountOptions structure (#67)', () => {
     expect(asFn(ja.values)(null, [15_000])).toEqual(['1.5万']);
   });
 
-  it('never proposes fractional y tick increments', () => {
-    const incrs = buildDisplayCountOptions(stats, 480, 'ja').axes![1].incrs as number[];
-    expect(incrs.every((n) => Number.isInteger(n))).toBe(true);
+  it('thins the y axis to three integer splits (0, mid, max) so only three gridlines draw', () => {
+    const yAxis = buildDisplayCountOptions(stats, 480, 'ja').axes![1];
+    expect(asFn(yAxis.splits)(null, 1, 0, 6)).toEqual([0, 3, 6]);
+    expect(asFn(yAxis.splits)(null, 1, 0, 6588)).toEqual([0, 3294, 6588]);
+    // ファイル数に小数は出さない。中間が端と重なる狭い範囲では2本に縮む。
+    expect(asFn(yAxis.splits)(null, 1, 0, 1)).toEqual([0, 1]);
   });
 
   it('registers exactly one draw hook and one plugin', () => {
@@ -112,6 +118,7 @@ function fakeCtx() {
     stroke: vi.fn(),
     setLineDash: vi.fn(),
     fillText: vi.fn(),
+    createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
     measureText: vi.fn(() => ({ width: 40 })),
     font: '',
     fillStyle: '',
@@ -143,7 +150,7 @@ describe('buildDisplayCountOptions draw overlay (#67)', () => {
     const ctx = fakeCtx();
     draw(fakeDrawPlot(ctx));
 
-    expect(ctx.setLineDash).toHaveBeenNthCalledWith(1, [4, 4]);
+    expect(ctx.setLineDash).toHaveBeenNthCalledWith(1, [3, 4]);
     expect(ctx.setLineDash).toHaveBeenLastCalledWith([]);
     expect(ctx.moveTo).toHaveBeenCalledWith(50, 26);
     expect(ctx.lineTo).toHaveBeenCalledWith(50, 200);
@@ -244,6 +251,7 @@ describe('buildDisplayCountOptions tooltip (#67)', () => {
     expect(highlight.style.display).toBe('block');
     expect(highlight.style.left).toBe('50px');
     expect(highlight.style.width).toBe('20px');
+    expect(highlight.className).toContain('bg-white/5');
   });
 
   it('hides when the cursor leaves the plot', () => {

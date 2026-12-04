@@ -214,6 +214,8 @@ describe('GraphSection summary cards and table (#67)', () => {
     });
     const text = container.textContent ?? '';
     expect(text).toContain('3 / 1,234');
+    // ヘアライン幅と同じ割合（3 / 1,234 = 0.2%）が数値でも併記される。
+    expect(text).toContain('0.2%');
     expect(text).toContain('0.7');
     expect(text).toContain('0–3');
   });
