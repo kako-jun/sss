@@ -665,7 +665,8 @@ answer that at a glance and then get out of the way. The photos stay the hero.
   it reads as the axis; mean line `0.55` dashed (3,4). No vertical grid, no tick
   marks, no legend for a single series (the title names it), and no Y axis title.
   Bars are size `[0.52, 56]` with a rounded data end (radius 0.5) and a square
-  baseline; the plot is 200px tall. A bin that has files but would render under
+  baseline; the plot is 200px tall with 20px of top padding for the mean label.
+  A bin that has files but would render under
   2px still gets a 2px mark so it is never invisible.
 - **Type**: `11px` Inter (same family as the UI) for axis numbers and labels. Large
   Y values are compacted (`12.5K` / `1.2万`); X ticks are integers only, thinned to
