@@ -46,14 +46,14 @@ export function LanguageSection() {
   return (
     <div className="space-y-4">
       <h3 className="text-sm font-medium text-white/70">{t('languageLabel')}</h3>
-      <div className="inline-flex bg-black/40 rounded-lg p-0.5 gap-0.5">
+      <div className="inline-flex bg-black/40 rounded-lg p-1 gap-0.5">
         {OPTIONS.map((option) => (
           <button
             key={option}
             onClick={() => handleChange(option)}
             // #66レビュー2巡目nit: 非選択の文字色を/40→/50に（設定タブ行の
             // 非選択スタイルと揃える。DESIGN.mdのテキスト階層に合わせて統一）。
-            className={`px-3 py-1.5 rounded-md text-sm transition-colors ${
+            className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
               setting === option
                 ? 'bg-white/15 text-white/80'
                 : 'text-white/50 hover:text-white/70 hover:bg-white/5'

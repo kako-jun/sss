@@ -63,7 +63,7 @@ export function PickSection() {
                 onClick={() => handleDelete(path)}
                 // #66 問題9: hoverのみで表示されるとキーボード/タッチで見えなかった。
                 // 既定でも薄く見せ、hover/focusで強調する。
-                className="absolute top-1 right-1 p-0.5 bg-black/70 rounded opacity-40 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-black/90"
+                className="absolute top-1 right-1 p-0.5 bg-black/70 rounded-lg opacity-40 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-black/90"
                 title={t('deleteTooltip')}
                 aria-label={t('deleteTooltip')}
               >

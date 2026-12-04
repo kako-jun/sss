@@ -197,7 +197,7 @@ export function IntervalSection({ onIntervalChange }: IntervalSectionProps) {
                 e.currentTarget.blur();
               }
             }}
-            className="w-14 px-2 py-1 bg-black/40 text-white/60 rounded border border-white/8 text-center text-sm focus:outline-none focus:border-white/20"
+            className="w-14 px-2 py-1 bg-black/40 text-white/60 rounded-lg border border-white/8 text-center text-sm focus:outline-none focus:border-white/20"
           />
           {/* #66レビュー2巡目nit: /30→/50（他の説明/補助テキストと同じ濃さに統一）。 */}
           <span className="text-white/50 text-sm">{t('secondsUnitOnly')}</span>
