@@ -100,6 +100,53 @@ describe('buildDisplayCountOptions structure (#67)', () => {
     expect(asFn(yAxis.splits)(null, 1, 0, 1)).toEqual([0, 1]);
   });
 
+  it('paints the bar series with the gradient top ink for both fill and stroke', () => {
+    const bars = buildDisplayCountOptions(stats, 480, 'ja').series[1];
+    expect(bars.fill).toBe('rgba(255,255,255,0.62)');
+    expect(bars.stroke).toBe('rgba(255,255,255,0.62)');
+    expect(bars.fill).toBe(bars.stroke);
+  });
+
+  it('keeps the axis ink at the contrast floor and draws the y grid in faint white', () => {
+    const [xAxis, yAxis] = buildDisplayCountOptions(stats, 480, 'ja').axes!;
+    expect(xAxis.stroke).toBe('rgba(255,255,255,0.55)');
+    expect(yAxis.stroke).toBe('rgba(255,255,255,0.55)');
+    const grid = yAxis.grid as { stroke?: unknown; width?: unknown };
+    expect(grid.stroke).toBe('rgba(255,255,255,0.05)');
+    expect(grid.width).toBe(1);
+    // 目盛りは splits で間引くので、刻み幅リスト（incrs）は持たない。
+    expect(yAxis.incrs).toBeUndefined();
+  });
+
+  it('rounds the y mid split and collapses it when it lands on an end', () => {
+    const yAxis = buildDisplayCountOptions(stats, 480, 'ja').axes![1];
+    const splits = asFn(yAxis.splits);
+    // 既存ケースと合わせ、全ケースで「重複なし・全て整数」を不変条件として固定する。
+    const cases: Array<[number, number, number[]]> = [
+      [0, 6, [0, 3, 6]],
+      [0, 6588, [0, 3294, 6588]],
+      [0, 1, [0, 1]],
+      [0, 3, [0, 2, 3]],
+      [0, 5, [0, 3, 5]],
+      [0, 2, [0, 1, 2]],
+      [5, 6, [5, 6]],
+    ];
+    for (const [min, max, expected] of cases) {
+      const actual = splits(null, 1, min, max) as number[];
+      expect(actual).toEqual(expected);
+      expect(new Set(actual).size).toBe(actual.length);
+      expect(actual.every((v) => Number.isInteger(v))).toBe(true);
+    }
+  });
+
+  it('returns a single split for the degenerate y range (0, 0)', () => {
+    const yAxis = buildDisplayCountOptions(stats, 480, 'ja').axes![1];
+    const actual = asFn(yAxis.splits)(null, 1, 0, 0) as number[];
+    // 重複なしが splits の契約。実運用では Y 範囲が最低 1 を保つため到達しない。
+    expect(actual).toEqual([0]);
+    expect(new Set(actual).size).toBe(actual.length);
+  });
+
   it('registers exactly one draw hook and one plugin', () => {
     const opts = buildDisplayCountOptions(stats, 480, 'ja');
     expect(opts.hooks!.draw).toHaveLength(1);
@@ -203,6 +250,81 @@ describe('buildDisplayCountOptions draw overlay (#67)', () => {
     const ctx = fakeCtx();
     draw(fakeDrawPlot(ctx), { ...stats, bins: [{ count: 2, files: 0 }] });
     expect(ctx.fillRect).not.toHaveBeenCalled();
+  });
+
+  it('draws the baseline first, stronger than the gridlines, across the plot width', () => {
+    const ctx = fakeCtx();
+    const strokes: Array<{ style: string; width: number }> = [];
+    ctx.stroke.mockImplementation(() => {
+      strokes.push({ style: ctx.strokeStyle, width: ctx.lineWidth });
+    });
+    draw(fakeDrawPlot(ctx));
+
+    // 基線は最初の stroke で、grid（0.05）より強い 0.14・幅 1（= max(1, round(r))）。
+    expect(strokes[0]).toEqual({ style: 'rgba(255,255,255,0.14)', width: 1 });
+    expect(ctx.moveTo).toHaveBeenNthCalledWith(1, 0, 200);
+    expect(ctx.lineTo).toHaveBeenNthCalledWith(1, 200, 200);
+  });
+
+  it('leaves the context with the mean line ink and the mean label ink after drawing', () => {
+    const ctx = fakeCtx();
+    draw(fakeDrawPlot(ctx));
+
+    // 平均線が最後の stroke、平均ラベルが最後の fill になる。
+    expect(ctx.strokeStyle).toBe('rgba(255,255,255,0.55)');
+    expect(ctx.fillStyle).toBe('rgba(255,255,255,0.75)');
+  });
+
+  it('draws a short edge line at the data end of every non-empty bin and none for an empty bin', () => {
+    const ctx = fakeCtx();
+    draw(fakeDrawPlot(ctx), {
+      ...stats,
+      bins: [...stats.bins, { count: 2, files: 0 }],
+    });
+
+    // moveTo / lineTo は呼ばれる順にペア（基線・各エッジ・平均線）。
+    const segments = ctx.moveTo.mock.calls.map((from, i) => [from, ctx.lineTo.mock.calls[i]]);
+    // スロット 20px → 棒幅 min(20 * 0.52, 56) = 10.4、その 1/4 = 2.6 が線の半長。
+    expect(segments).toContainEqual([
+      [17.4, 180.5],
+      [22.6, 180.5],
+    ]);
+    expect(segments).toContainEqual([
+      [57.4, 150.5],
+      [62.6, 150.5],
+    ]);
+    expect(segments).toContainEqual([
+      [77.4, 170.5],
+      [82.6, 170.5],
+    ]);
+    // 0 ファイルのビン（count 2、中心 x=40）にはエッジ線を引かない。
+    expect(segments.some(([from, to]) => from[0] === 37.4 || to[0] === 42.6)).toBe(false);
+  });
+
+  it('fills the tiny-bin marker with a per-bar gradient and clamps its edge line to the marker top', () => {
+    const ctx = fakeCtx();
+    const gradient = { addColorStop: vi.fn() };
+    ctx.createLinearGradient.mockReturnValue(gradient);
+    const fillStylesAtRect: unknown[] = [];
+    ctx.fillRect.mockImplementation(() => {
+      fillStylesAtRect.push(ctx.fillStyle);
+    });
+    const u = {
+      ...fakeDrawPlot(ctx),
+      // 1 ファイル = 0.5px しか立たない（母数が巨大なとき）。
+      valToPos: (val: number, scale: string) => (scale === 'x' ? val * 20 : 200 - val * 0.5),
+    } as unknown as uPlot;
+    draw(u, { ...stats, bins: [{ count: 1, files: 1 }] });
+
+    // マーカー（基線から 2px）の上下でグラデーションを作り、fillRect の塗りに使う。
+    expect(ctx.createLinearGradient).toHaveBeenCalledWith(0, 198, 0, 200);
+    expect(gradient.addColorStop).toHaveBeenCalledWith(0, 'rgba(255,255,255,0.62)');
+    expect(gradient.addColorStop).toHaveBeenCalledWith(1, 'rgba(255,255,255,0.26)');
+    expect(ctx.fillRect).toHaveBeenCalledTimes(1);
+    expect(fillStylesAtRect[0]).toBe(gradient);
+    // エッジ線の topY は実データ端（199.5）でなくマーカー上端（198）にクランプされる。
+    expect(ctx.moveTo).toHaveBeenCalledWith(17.4, 198.5);
+    expect(ctx.lineTo).toHaveBeenCalledWith(22.6, 198.5);
   });
 });
 
