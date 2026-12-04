@@ -159,7 +159,7 @@ export function ExcludeRulesSection({ rescan }: ExcludeRulesSectionProps = {}) {
                     {t('dateRuleTag')}
                   </span>
                 )}
-                <span className="select-text text-white/55 text-sm truncate" title={pattern}>
+                <span className="select-text text-white/50 text-sm truncate" title={pattern}>
                   {pattern}
                 </span>
               </div>
@@ -171,7 +171,7 @@ export function ExcludeRulesSection({ rescan }: ExcludeRulesSectionProps = {}) {
                 title={t('removeTooltip')}
                 aria-label={t('removeTooltip')}
               >
-                <X className="w-3.5 h-3.5 text-white/40 hover:text-white/70" />
+                <X className="w-3.5 h-3.5 text-white/60 hover:text-white/90" />
               </button>
             </div>
           ))}

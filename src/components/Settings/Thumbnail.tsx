@@ -81,7 +81,7 @@ export function Thumbnail({ path }: { path: string }) {
   return (
     <div
       ref={ref}
-      className="w-full aspect-square overflow-hidden rounded border border-white/5 bg-black/40 flex items-center justify-center"
+      className="w-full aspect-square overflow-hidden rounded-lg border border-white/5 bg-black/40 flex items-center justify-center"
     >
       {state.status === 'image' && (
         <img
@@ -97,7 +97,7 @@ export function Thumbnail({ path }: { path: string }) {
       {iconLabel && (
         <div className="flex flex-col items-center gap-1 px-2 text-white/50 max-w-full">
           {iconLabel}
-          <span className="text-[10px] leading-tight truncate max-w-full">{baseName(path)}</span>
+          <span className="text-xs leading-tight truncate max-w-full">{baseName(path)}</span>
         </div>
       )}
     </div>

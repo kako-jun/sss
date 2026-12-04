@@ -74,7 +74,7 @@ export function HistorySection({ onRuleChanged }: HistorySectionProps = {}) {
       {excludeError && (
         <div
           role="alert"
-          className="select-text p-2 bg-black/30 rounded-lg text-red-300/80 text-xs"
+          className="select-text p-2 bg-black/30 rounded-lg text-red-400/80 text-xs"
         >
           {excludeError}
         </div>
@@ -98,7 +98,7 @@ export function HistorySection({ onRuleChanged }: HistorySectionProps = {}) {
                 onClick={() => setActiveMenu(activeMenu === img.path ? null : img.path)}
                 // #66 問題9: hoverのみで表示されるとキーボード/タッチで見えなかった。
                 // 既定でも薄く見せ、hover/focusで強調する。
-                className="absolute top-1 right-1 p-0.5 bg-black/70 rounded opacity-40 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-black/90"
+                className="absolute top-1 right-1 p-0.5 bg-black/70 rounded-lg opacity-40 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-black/90"
                 title={t('excludeMenuLabel')}
                 aria-label={t('excludeMenuLabel')}
               >
@@ -117,24 +117,24 @@ export function HistorySection({ onRuleChanged }: HistorySectionProps = {}) {
                     <div className="fixed inset-0 z-40" onClick={() => setActiveMenu(null)} />,
                     document.body,
                   )}
-                  <div className="absolute top-7 right-0 bg-black/90 rounded shadow-xl border border-white/8 p-1.5 space-y-0.5 w-44 z-50 backdrop-blur-sm">
+                  <div className="absolute top-7 right-0 bg-black/90 rounded-xl shadow-2xl border border-white/10 p-1.5 space-y-0.5 w-44 z-50 backdrop-blur-md">
                     <button
                       onClick={() => handleExclude(img.path, 'file')}
-                      className="w-full p-1.5 rounded hover:bg-white/8 text-left text-xs text-white/50 hover:text-white/80 transition-colors flex items-center gap-1.5"
+                      className="w-full p-2 rounded-lg hover:bg-white/10 text-left text-sm text-white/60 hover:text-white/90 transition-colors flex items-center gap-2"
                     >
                       <ChevronRight size={10} />
                       {t('excludeThisPhoto')}
                     </button>
                     <button
                       onClick={() => handleExclude(img.path, 'date')}
-                      className="w-full p-1.5 rounded hover:bg-white/8 text-left text-xs text-white/50 hover:text-white/80 transition-colors flex items-center gap-1.5"
+                      className="w-full p-2 rounded-lg hover:bg-white/10 text-left text-sm text-white/60 hover:text-white/90 transition-colors flex items-center gap-2"
                     >
                       <ChevronRight size={10} />
                       {t('excludeThisDate')}
                     </button>
                     <button
                       onClick={() => handleExclude(img.path, 'directory')}
-                      className="w-full p-1.5 rounded hover:bg-white/8 text-left text-xs text-white/50 hover:text-white/80 transition-colors flex items-center gap-1.5"
+                      className="w-full p-2 rounded-lg hover:bg-white/10 text-left text-sm text-white/60 hover:text-white/90 transition-colors flex items-center gap-2"
                     >
                       <ChevronRight size={10} />
                       {t('excludeThisFolder')}

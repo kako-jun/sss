@@ -494,13 +494,13 @@ function App() {
 
             {/* リアルタイム進捗表示 */}
             {realtimeProgress && (
-              <div className="text-2xl font-mono text-white/40 mb-4">
+              <div className="text-2xl font-mono text-white/60 mb-4">
                 {realtimeProgress.current.toLocaleString()} /{' '}
                 {realtimeProgress.total.toLocaleString()}
               </div>
             )}
 
-            <div className="text-white/25 text-xs">{localeReady ? t('pleaseWait') : ' '}</div>
+            <div className="text-white/50 text-xs">{localeReady ? t('pleaseWait') : ' '}</div>
           </div>
         </div>
       </div>
@@ -640,7 +640,7 @@ function App() {
             {!hasDirectory && !startupFailure && (
               <img src={logoBg} alt="" aria-hidden="true" className="w-14 h-14 mx-auto mb-5" />
             )}
-            <div className="text-white/85 text-xl font-medium mb-2">{emptyStateContent.title}</div>
+            <div className="text-white/80 text-xl font-medium mb-2">{emptyStateContent.title}</div>
             {emptyStateContent.subtitle && (
               <div className="text-white/50 text-sm mb-6 text-balance whitespace-pre-line">
                 {emptyStateContent.subtitle}

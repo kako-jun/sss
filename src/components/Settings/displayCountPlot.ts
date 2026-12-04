@@ -103,7 +103,7 @@ function tooltipPlugin(stats: DisplayStats, locale: Locale): uPlot.Plugin {
     hooks: {
       init: (u) => {
         highlight = document.createElement('div');
-        highlight.className = 'pointer-events-none absolute top-0 bottom-0 rounded bg-white/10';
+        highlight.className = 'pointer-events-none absolute top-0 bottom-0 rounded-none bg-white/10';
         tip = document.createElement('div');
         tip.className =
           'pointer-events-none absolute top-1.5 z-10 whitespace-nowrap rounded-lg bg-black/90 px-2.5 py-1.5 text-xs shadow-2xl backdrop-blur-md';

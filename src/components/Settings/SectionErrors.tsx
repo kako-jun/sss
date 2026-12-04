@@ -62,7 +62,7 @@ export function InlineError({
         <button
           type="button"
           onClick={onRetry}
-          className="underline underline-offset-2 text-red-400/80 hover:text-red-300"
+          className="underline underline-offset-2 text-red-400/80 hover:text-red-400/90"
         >
           {t('retryButton')}
         </button>
