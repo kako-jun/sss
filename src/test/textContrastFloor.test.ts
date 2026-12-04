@@ -21,6 +21,10 @@ import ts from 'typescript';
 //     修正前は App.tsx の text-white/25（pleaseWait）と text-white/40
 //     （進捗カウント）が、どちらも式の子を持つため落ちていた。
 //
+// 開示: 動的 className（classTokens が null を返す式、cn(...) 等）を持つ要素は
+// 判定不能のため、(B) の集計からは完全に除外する（restingElements にも
+// floorOccurrences にも数えない。nestedOpacity.test.ts の開示と同水準）。
+//
 // 走査方式: TS 構文木（ts.createSourceFile）で文字列リテラルだけを見る。
 // raw 正規表現は禁止 — OverlayUI.tsx に旧 text-white/30〜40 へ言及するコメントが
 // あり、raw 走査では誤検出するため。対象は .tsx と .ts の文字列リテラル。
@@ -250,6 +254,9 @@ describe('text-white 検出器の自己検証', () => {
 // 実ツリーの走査はファイル単位に分割する（この VM では全ファイル一括パースが
 // 5000ms のテストタイムアウトを超えるため）。集計はモジュール状態に貯め、
 // 最後の it で vacuous-pass 防止と許可エントリの陳腐化を検証する。
+// 注意: このモジュール状態の集計ガードはファイル内の実行順序に依存する
+// （it.each の各ケースが最後の集計 it より前に走る前提）。シャッフル実行が
+// 有効化されたら、このガードは再構成が必要。
 const acc = { tokenCount: 0, restingElements: 0, allowlistHits: new Set<string>() };
 
 describe('ソース中の text-white/N は DESIGN §2 テーブル内', () => {

@@ -4,16 +4,18 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // 角丸の族を DESIGN.md §4 / §6 に固定する。
-// 規則: rounded-md は全面禁止。bare の rounded は原則禁止だが、下記 ALLOWLIST の
-// 5件だけは §4/§6 の規定・用例に根拠があるため許可する。rounded-lg / rounded-full /
-// rounded-2xl / rounded-xl（§4 サブメニュー）/ rounded-b 等は正規の値であり対象外
-// —— そのため検出は厳密なトークン境界で行い、rounded-lg 等を誤検出しない。
+// 規則: rounded-md は全面禁止（側面・角バリエーション rounded-t-md /
+// rounded-tl-md 等も含む）。bare の rounded は原則禁止だが、下記 ALLOWLIST の
+// 4件だけは §4/§6 の規定・用例に根拠があるため許可する。rounded-lg / rounded-full /
+// rounded-2xl / rounded-xl（§4 サブメニュー）/ rounded-b / rounded-t-lg 等は
+// 正規の値であり対象外 —— そのため検出は厳密なトークン境界で行い、
+// rounded-lg 等を誤検出しない。
 // 修正前は LanguageSection の rounded-md と、HistorySection のアイコンボタン+
 // サブメニュー+メニュー項目3件、PickSection のボタン、IntervalSection の input、
 // Thumbnail のコンテナの bare rounded（約7件）が違反していた。
 //
-// 走査方式: raw 正規表現（厳密境界）。対象は .ts も含む（displayCountPlot.ts の
-// bare rounded を拾うため .ts 除外は不可）。テストと setup.ts は除外。
+// 走査方式: raw 正規表現（厳密境界）。対象は .ts も含む（.ts 側に書かれた
+// クラス文字列も拾うため .ts 除外は不可）。テストと setup.ts は除外。
 // ALLOWLIST の各エントリは「まだツリーに存在すること」も検証する
 // （userSelect.test.ts の EXPECTED と同じ陳腐化検出）: ソース側で rounded が
 // 消えたらエントリ側も消すよう強制する。
@@ -38,7 +40,9 @@ function listSourceFiles(dir: string): string[] {
   return out;
 }
 
-const ROUNDED_MD_RE = /(?<![\w-])rounded-md(?![\w-])/g;
+// -md の前に側面・角インフィックス（-t / -tl 等、-[a-z]{1,2}）が入る形も拾う。
+// rounded-t-lg のような別サイズの側面形は -md で終わらないため誤検出しない。
+const ROUNDED_MD_RE = /(?<![\w-])rounded(?:-[a-z]{1,2})?-md(?![\w-])/g;
 const BARE_ROUNDED_RE = /(?<![\w-])rounded(?![\w-])/g;
 
 function countMatches(text: string, re: RegExp): number {
@@ -75,23 +79,27 @@ const ALLOWLIST: RoundedAllowEntry[] = [
     reason:
       '§4 Select のコードブロックが rounded を逐語で規定する（§4/§6 の緊張は DESIGN 側の問題であり、ここでは §4 の逐語規定に従う）',
   },
-  {
-    file: 'components/Settings/displayCountPlot.ts',
-    needle: 'rounded bg-white/10',
-    reason:
-      '§4 Charts の hover ハイライト列（装飾列）。恒久対応としてはソース側 rounded-none 化が筋だが本テストの範囲外',
-  },
 ];
 
 describe('角丸検出器の自己検証', () => {
   it('禁止例を拾う', () => {
     expect(countMatches('className="rounded-md"', ROUNDED_MD_RE)).toBe(1);
+    // 側面・角バリエーションの -md も拾う
+    expect(countMatches('className="rounded-t-md"', ROUNDED_MD_RE)).toBe(1);
+    expect(countMatches('className="rounded-tl-md"', ROUNDED_MD_RE)).toBe(1);
     expect(countMatches('className="rounded"', BARE_ROUNDED_RE)).toBe(1);
     expect(countMatches("highlight.className = 'rounded bg-white/10'", BARE_ROUNDED_RE)).toBe(1);
   });
 
   it('正規の rounded-* を誤検出しない', () => {
-    const good = ['rounded-lg', 'rounded-full', 'rounded-2xl', 'rounded-xl', 'rounded-b'];
+    const good = [
+      'rounded-lg',
+      'rounded-full',
+      'rounded-2xl',
+      'rounded-xl',
+      'rounded-b',
+      'rounded-t-lg',
+    ];
     for (const cls of good) {
       expect(countMatches(`className="${cls}"`, ROUNDED_MD_RE), cls).toBe(0);
       expect(countMatches(`className="${cls}"`, BARE_ROUNDED_RE), cls).toBe(0);
@@ -102,7 +110,7 @@ describe('角丸検出器の自己検証', () => {
 });
 
 describe('ソース中の角丸は DESIGN §4/§6 の族のみ', () => {
-  it('rounded-md は存在しない', () => {
+  it('rounded-md（側面・角バリエーション含む）は存在しない', () => {
     const problems: string[] = [];
     let roundedSeen = 0;
     for (const file of listSourceFiles(SRC_DIR)) {
@@ -115,7 +123,7 @@ describe('ソース中の角丸は DESIGN §4/§6 の族のみ', () => {
     expect(problems).toEqual([]);
   });
 
-  it('bare rounded は ALLOWLIST の5件ちょうどで、各エントリが現存する', () => {
+  it('bare rounded は ALLOWLIST の4件ちょうどで、各エントリが現存する', () => {
     const perFile = new Map<string, number>();
     let found = 0;
     for (const file of listSourceFiles(SRC_DIR)) {

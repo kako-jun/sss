@@ -17,6 +17,8 @@ import { fileURLToPath } from 'node:url';
 // バリアント接頭辞（hover: 等）は読み飛ばす。対象は .ts / .tsx（テストと setup.ts は除外）。
 // 限界: 文字列として直接書かれたクラスのみ対象で、動的組み立てや .css は対象外
 // （既存スキャンテストと同水準）。
+// 注意: raw 正規表現走査のため、コメント中に書かれた赤クラス名も数えてしまう。
+// ただしそれは禁止方向への誤検出（fail-safe）にしかならず、違反の見逃しにはならない。
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SRC_DIR = join(ROOT, 'src');
@@ -39,7 +41,7 @@ function listSourceFiles(dir: string): string[] {
 }
 
 const RED_CLASS_RE =
-  /(?<![\w-])(?:[\w-]+:)*(bg|text|border|ring|from|to|via|fill|stroke|divide|outline|shadow|accent|caret|decoration|placeholder)-red-(\d+)/g;
+  /(?<![\w-])(?:[\w-]+:)*(bg|text|border|ring-offset|ring|from|to|via|fill|stroke|divide|outline|shadow|accent|caret|decoration|placeholder)-red-(\d+)/g;
 
 const ALLOWED_RED: Record<string, ReadonlySet<number>> = {
   text: new Set([400]),
@@ -70,6 +72,8 @@ describe('赤パレット検出器の自己検証', () => {
       ['hover:text-red-300', 'hover:text-red-300'],
       ['bg-red-500', 'bg-red-500'],
       ['border-red-400', 'border-red-400'],
+      // ring-offset も走査する。400 は text/bg 以外の種別では許可されない
+      ['ring-offset-red-400', 'ring-offset-red-400'],
     ];
     for (const [cls, matched] of bad) {
       expect(findRedViolations(`className="${cls}"`), cls).toEqual([matched]);

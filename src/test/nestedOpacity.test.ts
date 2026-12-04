@@ -9,7 +9,8 @@ import ts from 'typescript';
 // group-hover:opacity-100 または focus-visible:opacity-100 を併せ持つ要素 —— の
 // 子孫が resting の text-white/M を持つとき、実効不透明度 (N/100)×(M/100) が
 // 0.20 未満なら違反とする。親が薄く見せている間、子テキストまで二重に薄まって
-// 読めなくなるのを防ぐ。
+// 読めなくなるのを防ぐ。署名要素自身が resting の text-white/M を持つ場合も、
+// 子孫と同じく自身の N との積で評価する（自身のテキストも同じく二重に薄まる）。
 // 閾値は 0.20 で固定（上げるな）: 修正後のツリーは 0.40×0.60=0.24 にあり、
 // 0.25 では正規の現行形が落ちてしまう。
 // 修正前に落ちるのは ExcludeRulesSection の1件のみ（アイコンが /40 で 0.16）。
@@ -117,6 +118,8 @@ function scanSource(src: string): NestedScan {
       const tokens = classTokensOf(node.openingElement, sf);
       if (ctx !== null && tokens) checkDescendant(node.openingElement, tokens, ctx);
       const own = tokens ? signatureN(tokens) : null;
+      // 署名要素自身の resting text-white/M も自身の N との積で評価する
+      if (own !== null && tokens) checkDescendant(node.openingElement, tokens, own);
       const childCtx = own ?? ctx;
       for (const child of node.children) visit(child, childCtx);
       return;
@@ -124,6 +127,8 @@ function scanSource(src: string): NestedScan {
     if (ts.isJsxSelfClosingElement(node)) {
       const tokens = classTokensOf(node, sf);
       if (ctx !== null && tokens) checkDescendant(node, tokens, ctx);
+      const own = tokens ? signatureN(tokens) : null;
+      if (own !== null && tokens) checkDescendant(node, tokens, own);
       return;
     }
     ts.forEachChild(node, (c) => visit(c, ctx));
@@ -154,6 +159,19 @@ describe('入れ子不透明度検出器の自己検証', () => {
     expect(label.offenders).toEqual([]);
   });
 
+  it('署名要素自身の text-white も積で評価する（/40 は違反、/60 は合格）', () => {
+    const bad = scanSource(
+      'const x = <button className="opacity-40 group-hover:opacity-100 text-white/40">label</button>;',
+    );
+    expect(bad.products).toEqual([0.16]);
+    expect(bad.offenders).toHaveLength(1);
+    const good = scanSource(
+      'const x = <button className="opacity-40 group-hover:opacity-100 text-white/60">label</button>;',
+    );
+    expect(good.products).toEqual([0.24]);
+    expect(good.offenders).toEqual([]);
+  });
+
   it('opacity-0 のコンテナは署名ではない（範囲外）', () => {
     const scan = scanSource(
       'const x = <div className="opacity-0 group-hover:opacity-100"><span className="text-white/30">tip</span></div>;',
@@ -174,6 +192,9 @@ describe('入れ子不透明度検出器の自己検証', () => {
 // 実ツリー走査はファイル単位に分割する（この VM では全ファイル一括パースが
 // 5000ms のテストタイムアウトを超えるため）。積の集計はモジュール状態に貯め、
 // 最後の it で vacuous-pass 防止と現行形の固定を検証する。
+// 注意: このモジュール状態の集計ガードはファイル内の実行順序に依存する
+// （it.each の各ケースが最後の集計 it より前に走る前提）。シャッフル実行が
+// 有効化されたら、このガードは再構成が必要。
 const accProducts: number[] = [];
 
 describe('ソース中の hover-reveal 署名の子孫テキストは実効 0.20 以上', () => {
