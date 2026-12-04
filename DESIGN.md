@@ -647,25 +647,32 @@ answer that at a glance and then get out of the way. The photos stay the hero.
 - **Form**: a histogram (X = times shown, integer slots; Y = number of files). Fair
   shuffling shows up as one or two adjacent tall bars; bias shows up as a wide
   spread. The Y axis always starts at 0 (bars are never truncated).
-- **Headline first**: three stat tiles above the plot (`bg-black/40 rounded-lg p-3`,
+- **Headline first**: three stat tiles above the plot (`bg-black/20 rounded-lg p-3`,
   label `text-xs text-white/50`, value `font-mono text-2xl text-white/80`) — shown
-  at least once (with a `h-0.5` progress hairline), average times shown, fewest to
-  most. A neutral pill next to the title states the verdict in words: "Even (gap of
-  1 or less)" with a check icon, or "Gap of N between most and least shown". The
-  verdict is a text + icon, never a color.
+  at least once (with a `h-0.5` progress hairline: track `bg-white/8`, fill
+  `bg-white/50`, and the percentage also printed as a number in `text-white/50`
+  next to the count, so thinning the line loses no information), average times
+  shown, fewest to most. The chart panel shares the tiles' `bg-black/20` surface.
+  A neutral pill (`bg-white/5`) next to the title states the verdict in words:
+  "Even (gap of 1 or less)" with a check icon, or "Gap of N between most and
+  least shown". The verdict is a text + icon, never a color.
 - **Ink** (canvas can't use Tailwind classes; these are the same white opacities):
-  bars `rgba(255,255,255,0.72)`, axis numbers/labels `0.55` (clears the 4.5:1
-  informational-text floor on black), horizontal grid `0.06` (recessive), mean line
-  `0.9` dashed. No vertical grid, no tick marks, no legend for a single series (the
-  title names it). Bars have a rounded data end (radius 0.3) and a square baseline;
-  a bin that has files but would render under 2px still gets a 2px mark so it is
-  never invisible.
+  bars are a vertical white gradient (`rgba(255,255,255,0.62)` at the data end
+  fading to `0.26` at the baseline) with a 1px `0.85` edge line on the data end,
+  so the value's position stays crisp as the fill lightens; axis numbers/labels
+  `0.55` (clears the 4.5:1 informational-text floor on black); horizontal grid
+  only at 0 / mid / max (`0.05`, recessive) with the baseline raised to `0.14` so
+  it reads as the axis; mean line `0.55` dashed (3,4). No vertical grid, no tick
+  marks, no legend for a single series (the title names it), and no Y axis title.
+  Bars are size `[0.52, 56]` with a rounded data end (radius 0.5) and a square
+  baseline; the plot is 200px tall. A bin that has files but would render under
+  2px still gets a 2px mark so it is never invisible.
 - **Type**: `11px` Inter (same family as the UI) for axis numbers and labels. Large
   Y values are compacted (`12.5K` / `1.2万`); X ticks are integers only, thinned to
   1/2/5/10... steps.
 - **Direct label**: the mean is labelled on the plot ("Avg 2.7"); no numbers on
   every bar.
-- **Hover**: the hovered integer slot gets a `bg-white/10` column and a tooltip
+- **Hover**: the hovered integer slot gets a `bg-white/5` column and a tooltip
   (`bg-black/90 rounded-lg text-xs`, "Shown 3x" / "8,400 files (70.0%)"). Empty
   slots read as "0 files" — gaps are information. The tooltip is HTML, not canvas.
 - **Accessibility**: the chart host is `role="img"` with a translated summary
@@ -893,7 +900,10 @@ Error only:   text-red-400/80
 - Prefer background-contrast over borders for grouping list rows/cards (#66)
 - One Primary (white-fill) button per screen at most; the rest are Standard/Ghost
 - Don't render a placeholder for information that isn't there (#66)
-- No gradients, no colored accents, no decorative elements
+- No gradients, no colored accents, no decorative elements — one narrow
+  exception: the display-count histogram's bars use the white-opacity gradient
+  specified in §Charts (0.62 → 0.26 with a 0.85 data-end edge). Gradients are
+  permitted nowhere else
 - Framer Motion for image transitions (500ms easeInOut)
 - `transition-colors` for hover states (300ms)
 
