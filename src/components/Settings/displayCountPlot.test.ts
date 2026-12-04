@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
-import type uPlot from 'uplot';
+import uPlot from 'uplot';
 import type { DisplayStats } from '../../types';
 import { setLanguageSetting } from '../../lib/i18n/store';
-import { CHART_HEIGHT, buildDisplayCountOptions } from './displayCountPlot';
+import { CHART_HEIGHT, barFillValues, buildDisplayCountOptions } from './displayCountPlot';
 
 // #67: uPlot 本体は jsdom（canvas 無し）で描けないため、オプション組み立て関数が返す
 // 設定値・フック（canvas 重ね描き・ツールチップ）を偽の uPlot インスタンスで直接叩いて固定する。
@@ -147,6 +147,24 @@ describe('buildDisplayCountOptions structure (#67)', () => {
     expect(new Set(actual).size).toBe(actual.length);
   });
 
+  it('hands the pinned bar size and radius to the uPlot bars builder', () => {
+    type BarsFactory = NonNullable<typeof uPlot.paths.bars>;
+    const spy = vi.spyOn(uPlot.paths as { bars: BarsFactory }, 'bars');
+    try {
+      buildDisplayCountOptions(stats, 480, 'ja');
+      expect(spy).toHaveBeenCalledTimes(1);
+      const builderOpts = spy.mock.calls[0][0] as unknown as {
+        size?: unknown;
+        radius?: unknown;
+      };
+      // 棒幅はスロットの 52%・最大 56px、角丸はデータ端だけ半径 0.5（基線側は 0）。
+      expect(builderOpts.size).toEqual([0.52, 56]);
+      expect(builderOpts.radius).toEqual([0.5, 0]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('registers exactly one draw hook and one plugin', () => {
     const opts = buildDisplayCountOptions(stats, 480, 'ja');
     expect(opts.hooks!.draw).toHaveLength(1);
@@ -284,21 +302,44 @@ describe('buildDisplayCountOptions draw overlay (#67)', () => {
 
     // moveTo / lineTo は呼ばれる順にペア（基線・各エッジ・平均線）。
     const segments = ctx.moveTo.mock.calls.map((from, i) => [from, ctx.lineTo.mock.calls[i]]);
-    // スロット 20px → 棒幅 min(20 * 0.52, 56) = 10.4、その 1/4 = 2.6 が線の半長。
-    expect(segments).toContainEqual([
-      [17.4, 180.5],
-      [22.6, 180.5],
-    ]);
-    expect(segments).toContainEqual([
-      [57.4, 150.5],
-      [62.6, 150.5],
-    ]);
-    expect(segments).toContainEqual([
-      [77.4, 170.5],
-      [82.6, 170.5],
-    ]);
+    // スロット 20px → 棒幅 min(20 * 0.52, 56) = 10.4。データ端は半径 R = 5.2 の
+    // 半円なので、線の半長は深さ d = 1 での弦 √(R² − (R − d)²) = √(5.2² − 4.2²)。
+    const half = Math.sqrt(5.2 * 5.2 - 4.2 * 4.2);
+    for (const [cx, y] of [
+      [20, 180.5],
+      [60, 150.5],
+      [80, 170.5],
+    ] as const) {
+      const edge = segments.find(([from, to]) => from[1] === y && to[1] === y);
+      expect(edge).toBeDefined();
+      expect(edge![0][0]).toBeCloseTo(cx - half, 10);
+      expect(edge![1][0]).toBeCloseTo(cx + half, 10);
+    }
     // 0 ファイルのビン（count 2、中心 x=40）にはエッジ線を引かない。
-    expect(segments.some(([from, to]) => from[0] === 37.4 || to[0] === 42.6)).toBe(false);
+    expect(
+      segments.some(([from, to]) => from[1] === to[1] && (from[0] + to[0]) / 2 === 40),
+    ).toBe(false);
+  });
+
+  it('clamps the edge line of a wide bar to the semicircle chord instead of a quarter of the bar width', () => {
+    const ctx = fakeCtx();
+    const u = {
+      ctx,
+      bbox: { left: 0, top: 30, width: 400, height: 170 },
+      // x: 1 count = 120px（スロット 120 → 棒幅は上限の 56 に張り付く）、y: 1 file = 20px。
+      valToPos: (val: number, scale: string) => (scale === 'x' ? val * 120 : 200 - val * 20),
+    } as unknown as uPlot;
+    draw(u, { ...stats, bins: [{ count: 1, files: 5 }] });
+
+    // 棒幅 56・棒高 100 → R = min(56/2, 100/2) = 28、d = 1 での弦の半長は
+    // √(28² − 27²) = √55 ≈ 7.42 で、旧方式の棒幅の 1/4（14）よりずっと短い。
+    const half = Math.sqrt(55);
+    expect(half).toBeLessThan(56 / 4);
+    const segments = ctx.moveTo.mock.calls.map((from, i) => [from, ctx.lineTo.mock.calls[i]]);
+    const edge = segments.find(([from, to]) => from[1] === 100.5 && to[1] === 100.5);
+    expect(edge).toBeDefined();
+    expect(edge![0][0]).toBeCloseTo(120 - half, 10);
+    expect(edge![1][0]).toBeCloseTo(120 + half, 10);
   });
 
   it('fills the tiny-bin marker with a per-bar gradient and clamps its edge line to the marker top', () => {
@@ -323,8 +364,63 @@ describe('buildDisplayCountOptions draw overlay (#67)', () => {
     expect(ctx.fillRect).toHaveBeenCalledTimes(1);
     expect(fillStylesAtRect[0]).toBe(gradient);
     // エッジ線の topY は実データ端（199.5）でなくマーカー上端（198）にクランプされる。
-    expect(ctx.moveTo).toHaveBeenCalledWith(17.4, 198.5);
-    expect(ctx.lineTo).toHaveBeenCalledWith(22.6, 198.5);
+    // 半長は弦の幾何で決まる: マーカー高 2px から R = min(10.4/2, 2/2) = 1、
+    // d = 1 なので √(1² − 0²) = 1（旧・棒幅の 1/4 = 2.6 から更新）。
+    expect(ctx.moveTo).toHaveBeenCalledWith(19, 198.5);
+    expect(ctx.lineTo).toHaveBeenCalledWith(21, 198.5);
+  });
+});
+
+describe('barFillValues (#67)', () => {
+  function fakeFacetPlot(data: (number | null)[], ctx: ReturnType<typeof fakeCtx> | null) {
+    return {
+      data: [[], data],
+      ctx,
+      // y: 1 file = 10px、基線は y=200。
+      valToPos: (val: number) => 200 - val * 10,
+    } as unknown as uPlot;
+  }
+
+  it('builds one gradient per non-null bin, each from that bin top to the baseline, in order', () => {
+    const ctx = fakeCtx();
+    const values = barFillValues(fakeFacetPlot([2, null, 5], ctx), 1);
+
+    expect(ctx.createLinearGradient.mock.calls).toEqual([
+      [0, 180, 0, 200],
+      [0, 150, 0, 200],
+    ]);
+    // グラデーションはビンごとに別オブジェクトで、色は上端 0.62 → 基線 0.26。
+    const gradients = ctx.createLinearGradient.mock.results.map((r) => r.value);
+    expect(values[0]).toBe(gradients[0]);
+    expect(values[2]).toBe(gradients[1]);
+    expect(gradients[0].addColorStop.mock.calls).toEqual([
+      [0, 'rgba(255,255,255,0.62)'],
+      [1, 'rgba(255,255,255,0.26)'],
+    ]);
+    expect(values).toHaveLength(3);
+    expect(values[1]).toBe('rgba(255,255,255,0.62)');
+  });
+
+  it('returns the flat bar-top ink for null bins without creating a gradient', () => {
+    const ctx = fakeCtx();
+    const values = barFillValues(fakeFacetPlot([null, null], ctx), 1);
+    expect(values).toEqual(['rgba(255,255,255,0.62)', 'rgba(255,255,255,0.62)']);
+    expect(ctx.createLinearGradient).not.toHaveBeenCalled();
+  });
+
+  it('returns the flat ink for every bin when there is no canvas context', () => {
+    const values = barFillValues(fakeFacetPlot([3, 7], null), 1);
+    expect(values).toEqual(['rgba(255,255,255,0.62)', 'rgba(255,255,255,0.62)']);
+  });
+
+  it('returns the flat ink for zero-file bins and keeps the array aligned with the data', () => {
+    const ctx = fakeCtx();
+    const values = barFillValues(fakeFacetPlot([0, 4], ctx), 1);
+    expect(values).toHaveLength(2);
+    expect(values[0]).toBe('rgba(255,255,255,0.62)');
+    // 0 件ビンには同一点グラデーションを作らず、4 件ビンの分だけ作る。
+    expect(ctx.createLinearGradient.mock.calls).toEqual([[0, 160, 0, 200]]);
+    expect(values[1]).toBe(ctx.createLinearGradient.mock.results[0].value);
   });
 });
 
