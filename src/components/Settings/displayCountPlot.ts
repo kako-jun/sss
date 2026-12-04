@@ -260,13 +260,15 @@ export function buildDisplayCountOptions(
       {
         // Y 軸タイトルは出さない（グラフタイトルが系列名を兼ねる）。目盛りは
         // 0 / 中間 / 最大の3本だけに絞り、罫線もその3本だけになる。ファイル数なので
-        // 中間値は整数に丸める（中間が端と重なる狭い範囲では2本になる）。
+        // 中間値は整数に丸める（中間が端と重なる狭い範囲では2本になる。
+        // min === max の退化範囲では重複を避けて1本だけにする）。
         stroke: INK.text,
         font: FONT,
         gap: 6,
         grid: { stroke: INK.grid, width: 1 },
         ticks: { show: false },
         splits: (_u, _axisIdx, min, max) => {
+          if (min === max) return [min];
           const mid = Math.round((min + max) / 2);
           return mid > min && mid < max ? [min, mid, max] : [min, max];
         },
