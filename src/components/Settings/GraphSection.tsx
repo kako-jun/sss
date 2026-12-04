@@ -123,7 +123,7 @@ export function GraphSection() {
   return (
     <div className="space-y-4">
       <div className="select-text grid grid-cols-3 gap-2">
-        <div className="bg-black/40 rounded-lg p-3">
+        <div className="bg-black/20 rounded-lg p-3">
           <div className="text-xs text-white/50">{t('statViewedLabel')}</div>
           <div className="mt-1 font-mono text-white/80">
             <span className="text-2xl">{displayedImages.toLocaleString(locale)}</span>
@@ -131,19 +131,26 @@ export function GraphSection() {
               {' / '}
               {totalImages.toLocaleString(locale)}
             </span>
+            <span className="ml-2 text-xs text-white/50">
+              {viewedPercent.toLocaleString(locale, {
+                minimumFractionDigits: 1,
+                maximumFractionDigits: 1,
+              })}
+              %
+            </span>
           </div>
-          <div className="mt-2 h-0.5 rounded-full bg-white/10">
+          <div className="mt-2 h-0.5 rounded-full bg-white/8">
             <div
-              className="h-full rounded-full bg-white/60"
+              className="h-full rounded-full bg-white/50"
               style={{ width: `${Math.min(100, viewedPercent)}%` }}
             />
           </div>
         </div>
-        <div className="bg-black/40 rounded-lg p-3">
+        <div className="bg-black/20 rounded-lg p-3">
           <div className="text-xs text-white/50">{t('statAverageLabel')}</div>
           <div className="mt-1 font-mono text-2xl text-white/80">{meanText}</div>
         </div>
-        <div className="bg-black/40 rounded-lg p-3">
+        <div className="bg-black/20 rounded-lg p-3">
           <div className="text-xs text-white/50">{t('statRangeLabel')}</div>
           <div className="mt-1 font-mono text-2xl text-white/80">
             {displayStats.min}
@@ -153,14 +160,14 @@ export function GraphSection() {
         </div>
       </div>
 
-      <div className="bg-black/40 rounded-lg p-4">
+      <div className="bg-black/20 rounded-lg p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium text-white/70">
             {t('displayCountDistributionTitle')}
           </h3>
           <span
             data-testid="fairness-badge"
-            className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-xs text-white/70"
+            className="inline-flex items-center gap-1 rounded-full bg-white/5 px-2.5 py-0.5 text-xs text-white/70"
           >
             {isEven && <Check className="h-3 w-3" aria-hidden="true" />}
             {isEven ? t('fairnessEvenBadge') : t('fairnessSpreadBadge', { n: spread })}

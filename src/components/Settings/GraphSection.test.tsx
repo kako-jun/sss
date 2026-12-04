@@ -214,6 +214,8 @@ describe('GraphSection summary cards and table (#67)', () => {
     });
     const text = container.textContent ?? '';
     expect(text).toContain('3 / 1,234');
+    // ヘアライン幅と同じ割合（3 / 1,234 = 0.2%）が数値でも併記される。
+    expect(text).toContain('0.2%');
     expect(text).toContain('0.7');
     expect(text).toContain('0–3');
   });
@@ -306,6 +308,140 @@ describe('GraphSection summary cards and table (#67)', () => {
     });
     expect(screen.queryByTestId('stats-load-error')).toBeNull();
     spy.mockRestore();
+  });
+});
+
+// 統計タイルの割合併記とヘアライン、面の階梯（#67 の軽量化）。
+// 表にも % が並ぶため、割合の固定は必ず最初のタイル内にスコープする。
+describe('GraphSection summary tile percentage and surfaces', () => {
+  const partialStats = {
+    files: 1234,
+    min: 0,
+    max: 3,
+    mean: 0.66,
+    bins: [
+      { count: 0, files: 1231 },
+      { count: 1, files: 2 },
+      { count: 3, files: 1 },
+    ],
+  };
+
+  const firstTile = (container: HTMLElement): HTMLElement => {
+    const tile = container.querySelector('.grid')?.firstElementChild as HTMLElement | null;
+    expect(tile).not.toBeNull();
+    return tile!;
+  };
+
+  const percentSpan = (tile: HTMLElement): HTMLElement => {
+    const span = Array.from(tile.querySelectorAll('span')).find((s) =>
+      s.textContent?.trim().endsWith('%'),
+    );
+    expect(span).toBeTruthy();
+    return span!;
+  };
+
+  const hairlineFill = (tile: HTMLElement): HTMLElement => {
+    const track = Array.from(tile.querySelectorAll('div')).find((d) =>
+      d.className.includes('bg-white/8'),
+    );
+    expect(track).toBeTruthy();
+    return track!.firstElementChild as HTMLElement;
+  };
+
+  it('shows the viewed percentage as text and uses the same value for the hairline width', async () => {
+    getDisplayStats.mockResolvedValue(partialStats);
+    const { container } = render(<GraphSection />);
+    await waitFor(() => expect(screen.getByText('表示済み')).toBeTruthy());
+
+    const tile = firstTile(container);
+    expect(percentSpan(tile).textContent?.trim()).toBe('0.2%');
+    expect(hairlineFill(tile).style.width).toBe('0.2%');
+  });
+
+  it('shows 0.0% with a 0% hairline when nothing was viewed, and 100.0% with a 100% hairline when every file was viewed', async () => {
+    getDisplayStats.mockResolvedValueOnce({
+      files: 5,
+      min: 0,
+      max: 0,
+      mean: 0,
+      bins: [{ count: 0, files: 5 }],
+    });
+    const first = render(<GraphSection />);
+    await waitFor(() => expect(screen.getByText('表示済み')).toBeTruthy());
+    const zeroTile = firstTile(first.container);
+    expect(percentSpan(zeroTile).textContent?.trim()).toBe('0.0%');
+    expect(hairlineFill(zeroTile).style.width).toBe('0%');
+    first.unmount();
+
+    getDisplayStats.mockResolvedValueOnce({
+      files: 5,
+      min: 2,
+      max: 2,
+      mean: 2,
+      bins: [{ count: 2, files: 5 }],
+    });
+    const second = render(<GraphSection />);
+    await waitFor(() => expect(screen.getByText('表示済み')).toBeTruthy());
+    const fullTile = firstTile(second.container);
+    expect(percentSpan(fullTile).textContent?.trim()).toBe('100.0%');
+    expect(hairlineFill(fullTile).style.width).toBe('100%');
+  });
+
+  it('renders the percentage with one fraction digit in the en locale too', async () => {
+    setLanguageSetting('en');
+    getDisplayStats.mockResolvedValue(partialStats);
+    const { container } = render(<GraphSection />);
+    await waitFor(() => expect(screen.getByText('Shown at least once')).toBeTruthy());
+
+    expect(percentSpan(firstTile(container)).textContent?.trim()).toBe('0.2%');
+  });
+
+  it('renders an integer percentage with a trailing .0', async () => {
+    getDisplayStats.mockResolvedValue({
+      files: 1000,
+      min: 0,
+      max: 1,
+      mean: 0.73,
+      bins: [
+        { count: 0, files: 270 },
+        { count: 1, files: 730 },
+      ],
+    });
+    const { container } = render(<GraphSection />);
+    await waitFor(() => expect(screen.getByText('表示済み')).toBeTruthy());
+
+    const tile = firstTile(container);
+    expect(percentSpan(tile).textContent?.trim()).toBe('73.0%');
+    expect(hairlineFill(tile).style.width).toBe('73%');
+  });
+
+  it('uses the lightened surfaces for the tiles, chart panel, badge and hairline', async () => {
+    getDisplayStats.mockResolvedValue(partialStats);
+    const { container } = render(<GraphSection />);
+    await waitFor(() => expect(screen.getByText('表示済み')).toBeTruthy());
+
+    const tiles = Array.from(container.querySelector('.grid')!.children) as HTMLElement[];
+    expect(tiles).toHaveLength(3);
+    for (const tile of tiles) {
+      expect(tile.className).toContain('bg-black/20');
+      expect(tile.className).not.toContain('bg-black/40');
+    }
+
+    const panel = container.querySelector('[role="img"]')!.parentElement as HTMLElement;
+    expect(panel.className).toContain('bg-black/20');
+    expect(panel.className).not.toContain('bg-black/40');
+
+    const badge = screen.getByTestId('fairness-badge');
+    expect(badge.className).toContain('bg-white/5');
+    expect(badge.className).not.toContain('bg-white/10');
+
+    const tile = firstTile(container);
+    const track = Array.from(tile.querySelectorAll('div')).find((d) =>
+      d.className.includes('bg-white/8'),
+    )!;
+    expect(track.className).toContain('bg-white/8');
+    expect(hairlineFill(tile).className).toContain('bg-white/50');
+    expect(percentSpan(tile).className).toContain('text-white/50');
   });
 });
 
