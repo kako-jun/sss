@@ -19,8 +19,6 @@ name: ARMv6 Build Check
 
 on:
   workflow_dispatch:
-  push:
-    branches: [176-armv6-ci-build]
 
 permissions:
   contents: read
