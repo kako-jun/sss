@@ -1,0 +1,193 @@
+name: ARMv6 Build Check
+
+# 初代 Raspberry Pi Zero（ARMv6・Raspberry Pi OS armhf）向けに SSS をビルドできるかを検証する別ワークフロー（#176）。
+# release.yml（main 限定・draft リリース運用）には組み込まない。成果物は artifact としてだけ出す。
+#
+# 方式: x86 ランナー上のクロスビルド。
+#   1. Raspberry Pi OS Lite armhf イメージ（ARMv6 向けリビルドのパッケージ群）から rootfs を取り出して sysroot にする
+#   2. QEMU user-mode の chroot で、その sysroot に dev パッケージ（libwebkit2gtk-4.1-dev 等）だけを入れる
+#   3. clang（-march=armv6 -mfpu=vfp -mfloat-abi=hard）＋ lld ＋ pkg-config の sysroot 指定で Rust をクロスビルドする
+# QEMU 下のネイティブビルドは tauri/webkit 周りの Rust ビルドが非常に遅く、1ジョブ6時間の制限に当たる恐れがあるため採らない。
+# Debian 公式の armhf は ARMv7 前提で初代 Zero では動かないため、sysroot は必ず Raspberry Pi OS のものを使う。
+#
+# 成果物は Raspberry Pi OS trixie（glibc 2.41 世代）向け。sysroot のイメージは日付つきファイル名に固定し、
+# 同じ場所の .sha256 で検証する（latest 追従による再現性の欠如と、未検証イメージを root で chroot する危険の回避）。
+# イメージを更新するときは PIOS_IMAGE_DIR / PIOS_IMAGE_FILE を同時に書き換える。
+#
+# 別アプリ（xsg 等）へ流用するときの変更点: 下の env の APP_BIN（Cargo の bin 名）、BUNDLES（tauri の --bundles）、
+# 必要なら dev パッケージ（「Install dev packages」ステップの apt-get install）と artifact 名。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: armv6-build-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_BIN: sss
+  BUNDLES: deb
+  PIOS_IMAGE_DIR: https://downloads.raspberrypi.com/raspios_lite_armhf/images/raspios_lite_armhf-2026-12-05
+  PIOS_IMAGE_FILE: 2026-12-05-raspios-trixie-armhf-lite.img.xz
+  RUST_TARGET: arm-unknown-linux-gnueabihf
+  SYSROOT: /opt/pi-sysroot
+  CARGO_BUILD_JOBS: 4
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-static binfmt-support clang lld pkg-config xz-utils rsync symlinks binutils file
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.RUST_TARGET }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+          key: armv6-${{ env.PIOS_IMAGE_FILE }}
+
+      - name: Prepare Raspberry Pi OS sysroot
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/pios
+          cd /tmp/pios
+          curl -fL --retry 3 -O "$PIOS_IMAGE_DIR/$PIOS_IMAGE_FILE"
+          curl -fL --retry 3 -O "$PIOS_IMAGE_DIR/$PIOS_IMAGE_FILE.sha256"
+          sha256sum -c "$PIOS_IMAGE_FILE.sha256"
+          xz -d "$PIOS_IMAGE_FILE"
+          img="/tmp/pios/${PIOS_IMAGE_FILE%.xz}"
+          loopdev=$(sudo losetup -fP --show "$img")
+          # 失敗しても mount / loop を残さない（cleanup ステップでも念のため解放する）
+          trap 'sudo umount /mnt/pios-root 2>/dev/null || true; sudo losetup -d "$loopdev" 2>/dev/null || true' EXIT
+          sudo lsblk "$loopdev"
+          sudo mkdir -p /mnt/pios-root "$SYSROOT"
+          sudo mount -o ro "${loopdev}p2" /mnt/pios-root
+          sudo rsync -aH /mnt/pios-root/ "$SYSROOT"/
+          sudo umount /mnt/pios-root
+          sudo losetup -d "$loopdev"
+          rm -f "$img"
+          cat "$SYSROOT/etc/os-release"
+          # Raspberry Pi OS は libarmmem を LD_PRELOAD する。QEMU 下の chroot では邪魔になるので外す
+          sudo rm -f "$SYSROOT/etc/ld.so.preload"
+
+      - name: Install dev packages into the sysroot (QEMU chroot)
+        run: |
+          set -euxo pipefail
+          sudo cp /usr/bin/qemu-arm-static "$SYSROOT/usr/bin/"
+          sudo cp /etc/resolv.conf "$SYSROOT/etc/resolv.conf"
+          sudo mount --bind /proc "$SYSROOT/proc"
+          sudo mount --bind /sys "$SYSROOT/sys"
+          sudo mount --bind /dev "$SYSROOT/dev"
+          sudo mount --bind /dev/pts "$SYSROOT/dev/pts"
+          # サービスを起動しない
+          printf '#!/bin/sh\nexit 101\n' | sudo tee "$SYSROOT/usr/sbin/policy-rc.d" >/dev/null
+          sudo chmod +x "$SYSROOT/usr/sbin/policy-rc.d"
+          # g++ が対応世代の libstdc++-N-dev を引き込むので、バージョンつきの名前は書かない
+          sudo chroot "$SYSROOT" /usr/bin/qemu-arm-static /bin/bash -euxc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+              libssl-dev libc6-dev g++ gcc pkg-config
+            apt-get clean
+          '
+          sudo rm -f "$SYSROOT/usr/sbin/policy-rc.d"
+          sudo umount "$SYSROOT/dev/pts" "$SYSROOT/dev" "$SYSROOT/sys" "$SYSROOT/proc"
+          # 絶対パスの symlink を sysroot 内の相対パスにする（クロスのリンカが host の / を見に行かないように）
+          sudo symlinks -cr "$SYSROOT" >/dev/null
+          pkg-config --version
+          ls "$SYSROOT"/usr/lib/gcc/arm-linux-gnueabihf/
+          ls "$SYSROOT"/usr/lib/arm-linux-gnueabihf/pkgconfig | grep -E 'webkit2gtk-4.1|gtk\+-3' || true
+          df -h /
+
+      - name: Create ARMv6 clang wrapper
+        run: |
+          set -euxo pipefail
+          # Raspberry Pi OS の armhf は ARM1176JZF-S（ARMv6 + VFP2 hard-float）向け。crt/libgcc も sysroot のものを使う
+          sudo tee /usr/local/bin/arm-clang >/dev/null <<WRAP
+          #!/bin/sh
+          exec clang --target=arm-linux-gnueabihf -march=armv6 -mfpu=vfp -mfloat-abi=hard \\
+            --sysroot=$SYSROOT --gcc-toolchain=$SYSROOT/usr -fuse-ld=lld "\$@"
+          WRAP
+          sudo chmod +x /usr/local/bin/arm-clang
+          cat /usr/local/bin/arm-clang
+          echo 'int main(void){return 0;}' > /tmp/t.c
+          arm-clang /tmp/t.c -o /tmp/t
+          file /tmp/t
+          readelf -A /tmp/t | grep -E 'Tag_CPU_arch|Tag_FP_arch|Tag_ABI_VFP_args'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Tauri app (ARMv6 cross)
+        env:
+          CC_arm_unknown_linux_gnueabihf: arm-clang
+          CXX_arm_unknown_linux_gnueabihf: arm-clang
+          CARGO_TARGET_ARM_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-clang
+          PKG_CONFIG_ALLOW_CROSS: '1'
+          PKG_CONFIG_SYSROOT_DIR: ${{ env.SYSROOT }}
+          PKG_CONFIG_LIBDIR: ${{ env.SYSROOT }}/usr/lib/arm-linux-gnueabihf/pkgconfig:${{ env.SYSROOT }}/usr/share/pkgconfig
+        run: npx tauri build --target "$RUST_TARGET" --bundles "$BUNDLES"
+
+      - name: Verify the binary is ARMv6 hard-float
+        run: |
+          set -euxo pipefail
+          bin=src-tauri/target/$RUST_TARGET/release/$APP_BIN
+          file "$bin" | tee /tmp/file.txt
+          readelf -A "$bin" | tee /tmp/readelf-A.txt
+          readelf -d "$bin" | grep NEEDED | tee /tmp/needed.txt
+          grep -q 'ARM, EABI5' /tmp/file.txt
+          grep -q 'Tag_CPU_arch: v6' /tmp/readelf-A.txt
+          if grep -qE 'Tag_CPU_arch: v7' /tmp/readelf-A.txt; then
+            echo "::error::ARMv7 向けのコードが混ざっています"
+            exit 1
+          fi
+
+      - name: Collect artifacts
+        run: |
+          set -euxo pipefail
+          mkdir -p out
+          cp "src-tauri/target/$RUST_TARGET/release/$APP_BIN" out/
+          cp /tmp/file.txt /tmp/readelf-A.txt /tmp/needed.txt out/
+          cp "$SYSROOT/etc/os-release" out/sysroot-os-release.txt
+          cp src-tauri/target/$RUST_TARGET/release/bundle/deb/*.deb out/
+          echo "$PIOS_IMAGE_FILE" > out/sysroot-image.txt
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sss-armv6-raspios
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Cleanup mounts
+        if: always()
+        run: |
+          for m in dev/pts dev sys proc; do sudo umount "$SYSROOT/$m" 2>/dev/null || true; done
+          sudo umount /mnt/pios-root 2>/dev/null || true
+          for l in $(losetup -nl -O NAME 2>/dev/null); do sudo losetup -d "$l" 2>/dev/null || true; done
