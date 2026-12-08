@@ -103,7 +103,7 @@ function scanSource(src: string): NestedScan {
       const m = t.match(/^text-white\/(\d+)$/);
       if (!m) continue;
       // 浮動小数の誤差で 0.24 等の期待値と比較がずれないよう丸めて保持する
-      const product = Math.round(((ctxN / 100) * (Number(m[1]) / 100)) * 10000) / 10000;
+      const product = Math.round((ctxN / 100) * (Number(m[1]) / 100) * 10000) / 10000;
       products.push(product);
       if (product < THRESHOLD - 1e-9) {
         offenders.push(

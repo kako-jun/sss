@@ -119,7 +119,12 @@ interface FileScan {
 function scanSource(fileName: string, src: string): FileScan {
   const kind = /\.tsx$/.test(fileName) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, kind);
-  const out: FileScan = { tableViolations: [], tokenCount: 0, floorOccurrences: [], restingElements: 0 };
+  const out: FileScan = {
+    tableViolations: [],
+    tokenCount: 0,
+    floorOccurrences: [],
+    restingElements: 0,
+  };
   const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 
   const visit = (node: ts.Node) => {
@@ -217,7 +222,10 @@ describe('text-white 検出器の自己検証', () => {
   });
 
   it('(B) テキスト内容を持つ resting <50 を拾う', () => {
-    const bad1 = scanSource('x.tsx', 'const x = <div className="text-white/25">{t(\'pleaseWait\')}</div>;');
+    const bad1 = scanSource(
+      'x.tsx',
+      'const x = <div className="text-white/25">{t(\'pleaseWait\')}</div>;',
+    );
     expect(bad1.floorOccurrences).toHaveLength(1);
     const bad2 = scanSource('x.tsx', 'const x = <div className="text-white/40">{count}</div>;');
     expect(bad2.floorOccurrences).toHaveLength(1);
@@ -227,7 +235,7 @@ describe('text-white 検出器の自己検証', () => {
 
   it('(B) 区切り・アイコンのみ・バリアント付きは拾わない', () => {
     expect(
-      scanSource('x.tsx', "const x = <span className=\"text-white/20\">{' · '}</span>;")
+      scanSource('x.tsx', 'const x = <span className="text-white/20">{\' · \'}</span>;')
         .floorOccurrences,
     ).toEqual([]);
     expect(
@@ -269,7 +277,9 @@ describe('ソース中の text-white/N は DESIGN §2 テーブル内', () => {
       expect(scan.tableViolations, '(A) §2 テーブル外の値').toEqual([]);
       const offenders: string[] = [];
       for (const occ of scan.floorOccurrences) {
-        const allowed = FLOOR_ALLOWLIST.find((e) => e.file === rel && occ.detail.includes(e.needle));
+        const allowed = FLOOR_ALLOWLIST.find(
+          (e) => e.file === rel && occ.detail.includes(e.needle),
+        );
         if (allowed) {
           acc.allowlistHits.add(allowed.needle);
         } else {

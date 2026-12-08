@@ -34,9 +34,6 @@ beforeEach(() => {
 // import巻き上げにより間に合わない。jsdomはmatchMedia自体を実装していないため、
 // setupFiles（テストファイルのimportより先に実行される）でここに用意する。
 if (typeof window !== 'undefined' && !window.matchMedia) {
-  // `MediaQueryList`はプロジェクトのeslint.config.jsのDOM型グローバル許可リストに
-  // 無いため（no-undef）、`typeof window.matchMedia`経由で戻り値型を参照し、
-  // 型名を裸のグローバル識別子として書かない。
   window.matchMedia = ((query: string) =>
     ({
       matches: false,

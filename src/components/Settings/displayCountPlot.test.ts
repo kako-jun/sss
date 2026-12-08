@@ -323,9 +323,9 @@ describe('buildDisplayCountOptions draw overlay (#67)', () => {
       expect(edge![1][0]).toBeCloseTo(cx + half, 10);
     }
     // 0 ファイルのビン（count 2、中心 x=40）にはエッジ線を引かない。
-    expect(
-      segments.some(([from, to]) => from[1] === to[1] && (from[0] + to[0]) / 2 === 40),
-    ).toBe(false);
+    expect(segments.some(([from, to]) => from[1] === to[1] && (from[0] + to[0]) / 2 === 40)).toBe(
+      false,
+    );
   });
 
   it('clamps the edge line of a wide bar to the semicircle chord instead of a quarter of the bar width', () => {
