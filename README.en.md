@@ -153,7 +153,7 @@ Turn the thumbnail off in Settings → Options → Map; while it is off the app 
 ### Backend (Rust)
 
 - **Tauri v2**: desktop app framework (latest, mobile-ready)
-- **rusqlite v0.40**: SQLite database
+- **rusqlite v0.43**: SQLite database
 - **rayon v1**: parallel processing
 - **image v0.25**: image processing (4K resizing)
 - **kamadak-exif v0.6**: EXIF reading
