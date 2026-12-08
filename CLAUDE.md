@@ -12,7 +12,7 @@
 
 - **フレームワーク**: Tauri v2 (最新版、モバイル対応準備)
 - **言語**: Rust (edition 2021)
-- **データベース**: SQLite (rusqlite v0.40, bundled)
+- **データベース**: SQLite (rusqlite v0.43, bundled)
 - **並列処理**: rayon v1
 - **ファイル走査**: walkdir v2
 - **フィルタリング**: globset v0.4
