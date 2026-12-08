@@ -167,6 +167,40 @@ jobs:
             exit 1
           fi
 
+      # Tauri CLI は deb の Depends に libgtk-3-0 を固定で追加する（bundle.linux.deb.depends は追加だけで置換できない）。
+      # trixie armhf の実体は time_t 移行後の libgtk-3-0t64 でこの旧名は入らないため、ビルド後に control を書き換えて再パックする。
+      - name: Fix deb dependency names for trixie armhf
+        run: |
+          set -euxo pipefail
+          for deb in src-tauri/target/$RUST_TARGET/release/bundle/deb/*.deb; do
+            work=$(mktemp -d)
+            dpkg-deb -R "$deb" "$work/pkg"
+            sed -i -E '/^Depends:/ s/([ ,])libgtk-3-0([ ,]|$)/\1libgtk-3-0t64\2/' "$work/pkg/DEBIAN/control"
+            grep -E '^Depends:.*[ ,]libgtk-3-0t64([ ,]|$)' "$work/pkg/DEBIAN/control"
+            dpkg-deb --root-owner-group -Zgzip -b "$work/pkg" "$deb"
+            rm -rf "$work"
+          done
+
+      # 回帰テスト: 出来た .deb の依存が sysroot の apt で解決できること（-s はシミュレーションで、実際には入れない）
+      - name: Verify deb dependencies resolve in the sysroot (QEMU chroot)
+        run: |
+          set -euxo pipefail
+          cleanup() {
+            for m in dev/pts dev sys proc; do sudo umount "$SYSROOT/$m" 2>/dev/null || true; done
+            sudo rm -f "$SYSROOT/tmp/check.deb"
+          }
+          trap cleanup EXIT
+          sudo mount --bind /proc "$SYSROOT/proc"
+          sudo mount --bind /sys "$SYSROOT/sys"
+          sudo mount --bind /dev "$SYSROOT/dev"
+          sudo mount --bind /dev/pts "$SYSROOT/dev/pts"
+          for deb in src-tauri/target/$RUST_TARGET/release/bundle/deb/*.deb; do
+            dpkg-deb -f "$deb" Depends
+            sudo cp "$deb" "$SYSROOT/tmp/check.deb"
+            sudo chroot "$SYSROOT" /usr/bin/qemu-arm-static /bin/bash -euxc \
+              'apt-get install -s --no-install-recommends /tmp/check.deb'
+          done
+
       - name: Collect artifacts
         run: |
           set -euxo pipefail
