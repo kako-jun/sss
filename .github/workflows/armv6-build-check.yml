@@ -224,4 +224,10 @@ jobs:
         run: |
           for m in dev/pts dev sys proc; do sudo umount "$SYSROOT/$m" 2>/dev/null || true; done
           sudo umount /mnt/pios-root 2>/dev/null || true
-          for l in $(losetup -nl -O NAME 2>/dev/null); do sudo losetup -d "$l" 2>/dev/null || true; done
+          # このジョブの sysroot イメージを指す loop デバイスだけを外す。イメージを rm した後は BACK-FILE の末尾に
+          # " (deleted)" が付き、losetup -j では引けないので、前方一致で選ぶ
+          losetup -nl -O NAME,BACK-FILE | while read -r name back; do
+            case "$back" in
+              "/tmp/pios/${PIOS_IMAGE_FILE%.xz}"*) sudo losetup -d "$name" 2>/dev/null || true ;;
+            esac
+          done
