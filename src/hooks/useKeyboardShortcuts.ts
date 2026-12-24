@@ -93,6 +93,15 @@ export function useKeyboardShortcuts(params: KeyboardShortcutsParams): void {
       // 避けるため無効化する（矢印キーの既存挙動と同じ方針）。
       if (h.isSettingsOpen) return;
 
+      // #183: サムネイル列にフォーカスがある間の左右は、列内の移動に譲る。
+      if (
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+        e.target instanceof Element &&
+        e.target.closest('[data-overlay="filmstrip"]')
+      ) {
+        return;
+      }
+
       // 左矢印キーで前の画像へ
       if (e.key === 'ArrowLeft' && h.canGoBack) {
         e.preventDefault();

@@ -75,6 +75,7 @@ export const en = {
   pickTooltip: 'Pick (copy)',
   previousTooltip: 'Previous (←)',
   nextTooltip: 'Next (→)',
+  filmstripLabel: 'Playback order thumbnails',
   pauseTooltip: 'Pause',
   playTooltip: 'Play',
   openInFileManager: 'Open in file manager',

@@ -215,6 +215,27 @@
   if (sc === 'bg') media['/p/bg.png'] = makeBg(hashParams.get('kind') || 'white');
   if (sc === 'bar') media[seqs.bar[0]] = media['/p/a.png'];
 
+  // #183: 再生順の一覧。'film' は10万件（番号を描いた合成画像）、他はシナリオの並びそのもの。
+  const filmPath = (i) => `/p/film/${i}.png`;
+  const filmImage = (p) => {
+    const m = p.match(/^\/p\/film\/(\d+)\.png$/);
+    if (!m) return null;
+    const c = document.createElement('canvas');
+    c.width = 320;
+    c.height = 200;
+    const g = c.getContext('2d');
+    g.fillStyle = `hsl(${(Number(m[1]) * 47) % 360} 55% 40%)`;
+    g.fillRect(0, 0, 320, 200);
+    g.fillStyle = '#fff';
+    g.font = '80px sans-serif';
+    g.textAlign = 'center';
+    g.fillText(m[1], 160, 128);
+    return c.toDataURL('image/png');
+  };
+  const FILM_TOTAL = 100000;
+  let filmCurrent = 50;
+  const timelinePaths = () => seqs[sc] || seqs.slides;
+
   let idx = -1;
   let cb = 0;
   const info = (p) => ({
@@ -264,7 +285,7 @@
       return id;
     },
     unregisterCallback: () => {},
-    convertFileSrc: (p) => media[p] || 'data:,',
+    convertFileSrc: (p) => media[p] || filmImage(p) || 'data:,',
     invoke: async (cmd, args) => {
       log.push([Date.now(), cmd, JSON.stringify(args || {}).slice(0, 160)]);
       // #115: 失敗注入。実際のバックエンドと同じく Err(String) はそのまま文字列で reject される。
@@ -330,7 +351,30 @@
             throw 'NAS connection lost';
           }
           return { totalFiles: (seqs[sc] || seqs.slides).length };
+        case 'get_timeline': {
+          const film = sc === 'film';
+          const total = film ? FILM_TOTAL : idx < 0 ? 0 : timelinePaths().length;
+          const current = film ? filmCurrent : idx < 0 ? null : idx;
+          const start = args.start ?? Math.max(0, (current ?? 0) - Math.floor(args.count / 2));
+          const items = [];
+          for (let i = start; i < Math.min(total, start + args.count); i++) {
+            const path = film ? filmPath(i) : timelinePaths()[i];
+            items.push({ index: i, path, isVideo: path.endsWith('.webm'), excluded: false });
+          }
+          return { total, current, items };
+        }
+        case 'jump_to_timeline': {
+          if (sc === 'film') filmCurrent = args.index;
+          else idx = args.index;
+          window.__e2eCurrentPath = args.path;
+          return { kind: 'found', data: info(args.path) };
+        }
         case 'get_next_image': {
+          if (sc === 'film') {
+            if (idx >= 0) filmCurrent += 1;
+            idx = 0;
+            return { kind: 'found', data: info(filmPath(filmCurrent)) };
+          }
           if (sc === 'empty') return { kind: 'emptyPlaylist' };
           if (sc === 'root') {
             // #65レビューS4/S9: rootUnavailableが自動再試行で回復するまでの経路。
@@ -356,6 +400,7 @@
         case 'get_previous_image':
           return { kind: 'noHistory' };
         case 'get_playlist_info':
+          if (sc === 'film') return [filmCurrent + 1, FILM_TOTAL, true];
           if (sc === 'bar') {
             return [
               Number(hashParams.get('pos')) || idx + 1,
@@ -416,7 +461,11 @@
           // #67: 設定画面のサムネイルはバックエンドが縮小した JPEG のパスを返す。
           // 'thumbs' では静止画は（縮小済みの代役として）160x120 のモック画像、動画は
           // { kind: 'video' }。それ以外のシナリオは従来どおり全件 video 扱い。
-          if (sc === 'thumbs' && args && !String(args.imagePath).endsWith('.webm')) {
+          if (
+            (sc === 'thumbs' || sc === 'film') &&
+            args &&
+            !String(args.imagePath).endsWith('.webm')
+          ) {
             return { kind: 'image', path: args.imagePath };
           }
           return { kind: 'video' };

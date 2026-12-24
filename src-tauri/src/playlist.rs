@@ -7,6 +7,15 @@ use std::collections::HashSet;
 /// 挙動が分かるよう定数として明示する）。
 pub const HISTORY_LIMIT: usize = 100;
 
+/// `Playlist::jump_to` の結果（#183）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JumpOutcome {
+    /// 新規の表示なので表示回数を加算する。
+    pub should_count: bool,
+    /// `shuffled_list` の並びを変えた場合の `(移動元, 移動先)`（差分保存用）。
+    pub moved: Option<(usize, usize)>,
+}
+
 /// プレイリスト管理
 ///
 /// #62: 履歴は「表示した画像のパス」で保持する（インデックスではない）。
@@ -166,6 +175,61 @@ impl Playlist {
         self.history_position = self.history.len() - 1;
 
         (self.current(), true, reshuffled)
+    }
+
+    // ---- #183: 再生順の一覧（サムネイル列） ----
+    //
+    // 再生順は「履歴 ++ 今の巡の未表示区間（`shuffled_list[next_index..]`）」の
+    // 仮想的な1列で表す。次の巡の並びは再シャッフルまで決まらないので含めない。
+
+    /// 再生順の一覧の長さ。
+    pub fn timeline_len(&self) -> usize {
+        self.history.len() + (self.shuffled_list.len() - self.next_index)
+    }
+
+    /// 再生順の一覧の中の「今」の位置（まだ何も表示していなければ `None`）。
+    pub fn timeline_current(&self) -> Option<usize> {
+        self.current().map(|_| self.history_position)
+    }
+
+    /// 再生順の一覧の `index` 番目のパス。
+    pub fn timeline_path(&self, index: usize) -> Option<&String> {
+        match index.checked_sub(self.history.len()) {
+            None => self.history.get(index),
+            Some(ahead) => self.shuffled_list.get(self.next_index + ahead),
+        }
+    }
+
+    /// 再生順の一覧の `index` 番目へ飛ぶ。`path` は呼び出し側が見ていたパスで、
+    /// 一覧が変わっていて一致しなければ何もせず `None`。
+    ///
+    /// - 履歴内: 「前へ」と同じく位置を動かすだけ（カウントしない）。
+    /// - 未表示区間: その画像を `next_index` の位置へ移して消費する（飛ばした画像は
+    ///   順序を保ったまま未表示区間に残る）。一巡で全件ちょうど1回という性質は保たれる。
+    pub fn jump_to(&mut self, index: usize, path: &str) -> Option<JumpOutcome> {
+        if self.timeline_path(index).map(String::as_str) != Some(path) {
+            return None;
+        }
+        if index < self.history.len() {
+            self.history_position = index;
+            return Some(JumpOutcome {
+                should_count: false,
+                moved: None,
+            });
+        }
+        let ahead = index - self.history.len();
+        let start = self.next_index;
+        self.shuffled_list[start..=start + ahead].rotate_right(1);
+        self.next_index += 1;
+        if self.history.len() >= HISTORY_LIMIT {
+            self.history.remove(0);
+        }
+        self.history.push(self.shuffled_list[start].clone());
+        self.history_position = self.history.len() - 1;
+        Some(JumpOutcome {
+            should_count: true,
+            moved: (ahead > 0).then_some((start + ahead, start)),
+        })
     }
 
     /// 前の画像に戻る（履歴から、カウント増やさない）。
@@ -1140,5 +1204,125 @@ mod tests {
             seen_set, expected_set,
             "並行にadvanceしても全件がちょうど1回ずつ表示されるはず"
         );
+    }
+
+    // ---- #183: 再生順の一覧とジャンプ ----
+
+    fn numbered(n: usize) -> Playlist {
+        Playlist::new((0..n).map(|i| format!("img{i}.jpg")).collect())
+    }
+
+    fn timeline(p: &Playlist) -> Vec<String> {
+        (0..p.timeline_len())
+            .map(|i| p.timeline_path(i).unwrap().clone())
+            .collect()
+    }
+
+    #[test]
+    fn timeline_is_history_then_rest_of_cycle() {
+        let mut p = numbered(10);
+        assert_eq!(p.timeline_len(), 10);
+        assert_eq!(p.timeline_current(), None);
+        for _ in 0..3 {
+            p.advance();
+        }
+        p.go_back();
+        assert_eq!(p.timeline_current(), Some(1));
+        assert_eq!(timeline(&p), p.shuffled_list().to_vec());
+        assert_eq!(p.timeline_path(10), None);
+    }
+
+    /// 予定へ飛んでも、一巡で全件ちょうど1回（飛ばした分は後で出る）。
+    #[test]
+    fn jumping_ahead_keeps_every_image_exactly_once_per_cycle() {
+        let mut p = numbered(20);
+        let mut counted = Vec::new();
+        for _ in 0..3 {
+            counted.push(p.advance().0.unwrap().clone());
+        }
+        let skipped: Vec<String> = timeline(&p)[3..8].to_vec();
+        let target = p.timeline_path(8).unwrap().clone();
+        let outcome = p.jump_to(8, &target).unwrap();
+        assert!(outcome.should_count && outcome.moved.is_some());
+        assert_eq!(p.current(), Some(&target));
+        assert_eq!(p.current_position(), 4);
+        assert_eq!(p.timeline_current(), Some(3));
+        assert_eq!(timeline(&p)[4..9].to_vec(), skipped, "飛ばした分は次に続く");
+        counted.push(target);
+
+        while counted.len() < 20 {
+            let (img, should_count, reshuffled) = p.advance();
+            assert!(should_count && !reshuffled);
+            counted.push(img.unwrap().clone());
+        }
+        let unique: HashSet<&String> = counted.iter().collect();
+        assert_eq!(unique.len(), 20);
+    }
+
+    #[test]
+    fn jumping_to_next_or_last_upcoming_works() {
+        let mut p = numbered(5);
+        p.advance();
+        let next = p.timeline_path(1).unwrap().clone();
+        assert!(p.jump_to(1, &next).unwrap().moved.is_none());
+        let last = p.timeline_path(4).unwrap().clone();
+        assert!(p.jump_to(4, &last).unwrap().should_count);
+        assert_eq!(p.current(), Some(&last));
+        assert_eq!(p.timeline_len(), 5);
+    }
+
+    #[test]
+    fn jumping_into_history_does_not_count_or_consume() {
+        let mut p = numbered(10);
+        for _ in 0..5 {
+            p.advance();
+        }
+        let before = p.shuffled_list().to_vec();
+        let target = p.timeline_path(1).unwrap().clone();
+        let outcome = p.jump_to(1, &target).unwrap();
+        assert!(!outcome.should_count && outcome.moved.is_none());
+        assert_eq!(p.current(), Some(&target));
+        assert_eq!(p.next_index(), 5);
+        assert_eq!(p.shuffled_list(), before.as_slice());
+        // 「前へ」で戻った後と同じく、次へは履歴をなぞる
+        assert!(!p.advance().1);
+    }
+
+    #[test]
+    fn jumping_ahead_while_back_in_history_appends_after_history() {
+        let mut p = numbered(10);
+        for _ in 0..4 {
+            p.advance();
+        }
+        p.go_back();
+        p.go_back();
+        let target = p.timeline_path(6).unwrap().clone();
+        assert!(p.jump_to(6, &target).unwrap().should_count);
+        assert_eq!(p.history().len(), 5);
+        assert_eq!(p.timeline_current(), Some(4));
+        assert_eq!(p.next_index(), 5);
+    }
+
+    #[test]
+    fn stale_jump_changes_nothing() {
+        let mut p = numbered(5);
+        p.advance();
+        let before = (p.shuffled_list().to_vec(), p.history().to_vec());
+        assert!(p.jump_to(2, "nope.jpg").is_none());
+        assert!(p.jump_to(99, "nope.jpg").is_none());
+        assert_eq!(before, (p.shuffled_list().to_vec(), p.history().to_vec()));
+    }
+
+    #[test]
+    fn jump_trims_history_at_limit() {
+        let mut p = numbered(HISTORY_LIMIT + 10);
+        for _ in 0..HISTORY_LIMIT {
+            p.advance();
+        }
+        let target = p.timeline_path(HISTORY_LIMIT + 5).unwrap().clone();
+        p.jump_to(HISTORY_LIMIT + 5, &target).unwrap();
+        assert_eq!(p.history().len(), HISTORY_LIMIT);
+        assert_eq!(p.current(), Some(&target));
+        assert_eq!(p.timeline_len(), HISTORY_LIMIT + 9);
     }
 }

@@ -337,7 +337,8 @@ CREATE TABLE playlist_position (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     next_index INTEGER DEFAULT 0,  -- 消費済み件数(0..=len)。#62レビューM1
     history TEXT,                  -- JSON array（パス。インデックスではない、#62）
-    history_position INTEGER DEFAULT 0
+    history_position INTEGER DEFAULT 0,
+    moves TEXT                     -- JSON [[from,to],…]。ジャンプの並び替え差分（#183）
 );
 ```
 
@@ -348,6 +349,10 @@ CREATE TABLE playlist_position (
   - `advance`/`go_back` のたびは `playlist_position`（next_index/history/
     history_position）だけを軽量更新する（`Database::save_playlist_position`。
     `playlist_list` には一切触れない）。
+  - サムネイル列のジャンプ（#183）は `shuffled_list` の並びを変えるが、全件を
+    書き直さず `moves` に差分を追記する（`Database::save_playlist_jump`）。
+    `load_playlist_state` が順に適用し、`shuffled_list` の書き直しで消える
+    （トリガー `playlist_list_clears_moves`。旧版のフル保存でも消える）。
   - 起動時は `Database::load_playlist_state` で両テーブルを読み、`directory_path`
     が一致すれば `Playlist::from_persisted` で復元する。JSON列が壊れていても
     エラーにはせず空リストへフォールバックする（#62レビューS3）。特に `history`
@@ -583,7 +588,8 @@ reset_core`（Tauri非依存の`pub fn`。`reset_all_data`本体と
   26. `undo_display_count`: 表示回数の加算を取り消す（直前に加算したパスと一致する場合のみ。画像読み込み失敗時の`onError`用、#65）
   27. `get_os_locale`: OSのロケール（例: `ja-JP`）を返す（言語`auto`の決定用、#82）
   28. `rescan_last_directory`: DB保存済みの前回フォルダ（過去にダイアログで選ばれたパス）を再スキャンする。**引数なし**（#93）。起動時の自動スキャン・設定画面の「スキャン」ボタンが使う。保存が無ければ`noLastDirectory`（`restore_playlist` は前回フォルダ無しを正常系として`Ok(false)`で返す。ユーザーが明示操作するスキャンはエラーで知らせる、という意図的な非対称）。選択/再スキャンの失敗コードは拒否したパスを`directoryNotFound:{path}`/`directoryUnsafe:{path}`で返す。**`last_directory_path`は`to_string_lossy`で保存するため、非UTF-8のパス（主にLinux）は保存時に置換文字へ変わり、2回目以降の自動復元・再スキャンが`directoryNotFound`になる既知の制約**（ダイアログでの選択直後のスキャンは正しいパスで成功する）。検証・排他・進捗イベント・asset scope許可・保存は`select_and_scan`と共通（`scan_chosen_directory`）
-  29. `select_share_directory`: ピック先をダイアログ（Rust側）で選んで保存する（#93）。検証は`is_acceptable_share_directory`（拒否は`shareDirectoryInvalid`）、保存後にasset scopeへ許可。戻り値は保存パス／`None`（キャンセル）。本体は`perform_select_share_directory`
+  29. `get_timeline` / `jump_to_timeline`: サムネイル列（#183）。再生順の一覧＝`history ++ shuffled_list[next_index..]`（次の巡は含まない）。`get_timeline(start, count)`は状態を変えず、最大200件だけ返す（除外ルールに当たる未反映分は`excluded`）。`jump_to_timeline(index, path)`は、履歴内なら位置移動のみ（加算しない）、未表示区間なら対象を`next_index`へ回して消費し表示回数を加算する（飛ばした分は順序を保って残る＝一巡で全件1回）。`path`が合わなければ`noHistory`で何もしない
+  30. `select_share_directory`: ピック先をダイアログ（Rust側）で選んで保存する（#93）。検証は`is_acceptable_share_directory`（拒否は`shareDirectoryInvalid`）、保存後にasset scopeへ許可。戻り値は保存パス／`None`（キャンセル）。本体は`perform_select_share_directory`
 
 ## Reactコンポーネント構成
 

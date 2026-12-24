@@ -280,6 +280,18 @@ impl Database {
         // より前に呼ぶこと。
         self.run_migrations()?;
 
+        // #183: サムネイル列から先へ飛んだ時の並び替え `[from, to]` の記録。
+        // `shuffled_list` 全体（10万件で数MB）を書き直さないための差分。
+        add_column_if_missing(&self.conn, "playlist_position", "moves", "TEXT")?;
+        // 並びが書き直されたら差分は無効。`moves` を知らない旧版（v1.2.2）の
+        // フル保存でも消えるよう、DB 側で保証する。
+        self.conn.execute(
+            "CREATE TRIGGER IF NOT EXISTS playlist_list_clears_moves
+             AFTER UPDATE OF shuffled_list ON playlist_list
+             BEGIN UPDATE playlist_position SET moves = NULL; END",
+            [],
+        )?;
+
         // 旧スキーマからのマイグレーション: is_valid カラムが残っている場合は論理削除行を物理削除して廃止
         let has_is_valid: bool = self
             .conn
@@ -490,6 +502,7 @@ impl Database {
             "INSERT INTO playlist_position (id, next_index, history, history_position)
              VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(id) DO UPDATE SET
+                 moves = NULL,
                  next_index = excluded.next_index,
                  history = excluded.history,
                  history_position = excluded.history_position",
@@ -532,6 +545,39 @@ impl Database {
         Ok(())
     }
 
+    /// `Playlist::jump_to` で `shuffled_list[from]` を `to` へ移したことを、位置・履歴と
+    /// まとめて1文で保存する（#183）。`load_playlist_state` が順に適用し、
+    /// `save_playlist_full` が消す。戻り値は更新行数（0 は保存できていない:
+    /// 行が無いか、`moves` が壊れている。呼び出し側はフル保存する）。
+    pub fn save_playlist_jump(
+        &self,
+        from: usize,
+        to: usize,
+        next_index: usize,
+        history: &[String],
+        history_position: usize,
+    ) -> Result<usize> {
+        let history_json = serde_json::to_string(history)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let updated = self.conn.execute(
+            "UPDATE playlist_position SET next_index = ?1, history = ?2, history_position = ?3,
+                 moves = json_insert(COALESCE(moves, '[]'), '$[#]', json_array(?4, ?5))
+             WHERE id = ?6 AND CASE
+                 WHEN moves IS NULL THEN 1
+                 WHEN json_valid(moves) THEN json_type(moves) = 'array'
+                 ELSE 0 END",
+            params![
+                next_index as i64,
+                history_json,
+                history_position as i64,
+                from as i64,
+                to as i64,
+                PLAYLIST_ROW_ID,
+            ],
+        )?;
+        Ok(updated)
+    }
+
     /// 保存済みのプレイリスト状態を読む（#62）。`playlist_list` に行が無い、または
     /// `directory_path` が無ければ復元対象なし（`None`）として扱う。
     /// 戻り値: (directory_path, shuffled_list, next_index, history, history_position)
@@ -559,7 +605,7 @@ impl Database {
             // playlist_list行自体が無い場合は復元対象なしとして扱う
             _ => return Ok(None),
         };
-        let shuffled_list: Vec<String> = shuffled_list_json
+        let mut shuffled_list: Vec<String> = shuffled_list_json
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
@@ -576,6 +622,23 @@ impl Database {
             )
             .optional()?;
         let (next_index, history_json, history_position) = position_row.unwrap_or((0, None, 0));
+        // #183: ジャンプの並び替えを適用する（壊れた記録・範囲外は無視）。
+        let moves: Vec<(usize, usize)> = self
+            .conn
+            .query_row(
+                "SELECT moves FROM playlist_position WHERE id = ?1",
+                params![PLAYLIST_ROW_ID],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        for (from, to) in moves {
+            if to < from && from < shuffled_list.len() {
+                shuffled_list[to..=from].rotate_right(1);
+            }
+        }
         let history: Vec<String> = history_json
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
@@ -1342,6 +1405,109 @@ mod tests {
         assert_eq!(hist, history);
         assert_eq!(hist_pos, 1);
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #183: ジャンプは差分だけ保存し、読み込みで同じ並びになる。フル保存で差分は消える。
+    #[test]
+    fn saved_jumps_are_replayed_on_load_and_cleared_by_full_save() {
+        let path = temp_db_path("playlist_jump_moves");
+        let db = Database::new(path.clone()).unwrap();
+        let mut playlist =
+            crate::playlist::Playlist::new((0..20).map(|i| format!("img{i}.jpg")).collect());
+        playlist.advance();
+        let save_full = |p: &crate::playlist::Playlist| {
+            db.save_playlist_full("/p", p.shuffled_list(), p.next_index(), p.history(), 0)
+                .unwrap()
+        };
+        save_full(&playlist);
+
+        for index in [7, 12, 19] {
+            let target = playlist.timeline_path(index).unwrap().clone();
+            let (from, to) = playlist.jump_to(index, &target).unwrap().moved.unwrap();
+            db.save_playlist_jump(
+                from,
+                to,
+                playlist.next_index(),
+                playlist.history(),
+                playlist.history_position(),
+            )
+            .unwrap();
+        }
+        let (_, list, next, ..) = db.load_playlist_state().unwrap().unwrap();
+        assert_eq!(list, playlist.shuffled_list());
+        assert_eq!(next, playlist.next_index());
+
+        save_full(&playlist);
+        let (_, list, ..) = db.load_playlist_state().unwrap().unwrap();
+        assert_eq!(list, playlist.shuffled_list(), "差分が二重に適用されない");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #183: 旧版のフル保存（`moves` に触れない upsert）でも差分は消える。
+    #[test]
+    fn full_save_by_an_older_version_clears_jump_moves() {
+        let path = temp_db_path("playlist_jump_old_version");
+        let db = Database::new(path.clone()).unwrap();
+        let list: Vec<String> = (0..5).map(|i| format!("img{i}.jpg")).collect();
+        db.save_playlist_full("/p", &list, 1, &list[..1], 0)
+            .unwrap();
+        assert_eq!(db.save_playlist_jump(3, 1, 2, &list[..2], 1).unwrap(), 1);
+
+        // v1.2.2 の save_playlist_full と同じ2文
+        let reshuffled: Vec<String> = list.iter().rev().cloned().collect();
+        db.conn
+            .execute(
+                "INSERT INTO playlist_list (id, directory_path, shuffled_list)
+                 VALUES (1, '/p', ?1)
+                 ON CONFLICT(id) DO UPDATE SET
+                     directory_path = excluded.directory_path,
+                     shuffled_list = excluded.shuffled_list",
+                params![serde_json::to_string(&reshuffled).unwrap()],
+            )
+            .unwrap();
+        db.conn
+            .execute(
+                "INSERT INTO playlist_position (id, next_index, history, history_position)
+                 VALUES (1, 0, '[]', 0)
+                 ON CONFLICT(id) DO UPDATE SET
+                     next_index = excluded.next_index,
+                     history = excluded.history,
+                     history_position = excluded.history_position",
+                [],
+            )
+            .unwrap();
+
+        let (_, loaded, ..) = db.load_playlist_state().unwrap().unwrap();
+        assert_eq!(loaded, reshuffled);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #183: 差分を追記できない時（行が無い・`moves` が壊れている）も、位置と履歴は残る。
+    #[test]
+    fn jump_save_falls_back_to_full_save() {
+        let path = temp_db_path("playlist_jump_fallback");
+        let db = Database::new(path.clone()).unwrap();
+        let mut playlist =
+            crate::playlist::Playlist::new((0..10).map(|i| format!("img{i}.jpg")).collect());
+        playlist.advance();
+
+        for broken in [None, Some("{broken"), Some("{}")] {
+            if let Some(broken) = broken {
+                db.conn
+                    .execute("UPDATE playlist_position SET moves = ?1", params![broken])
+                    .unwrap();
+            }
+            let index = playlist.history().len() + 2;
+            let target = playlist.timeline_path(index).unwrap().clone();
+            let moved = playlist.jump_to(index, &target).unwrap().moved.unwrap();
+            crate::playlist_persistence::save_jump(&db, "/p", &playlist, moved);
+
+            let (_, list, next, history, _) = db.load_playlist_state().unwrap().unwrap();
+            assert_eq!(list, playlist.shuffled_list(), "{broken:?}");
+            assert_eq!(next, playlist.next_index(), "{broken:?}");
+            assert_eq!(history, playlist.history(), "{broken:?}");
+        }
         let _ = std::fs::remove_file(&path);
     }
 

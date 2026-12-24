@@ -75,6 +75,7 @@ export const ja = {
   pickTooltip: 'ピック（コピー）',
   previousTooltip: '前へ (←)',
   nextTooltip: '次へ (→)',
+  filmstripLabel: '再生順のサムネイル',
   pauseTooltip: '一時停止',
   playTooltip: '再生',
   openInFileManager: 'ファイルマネージャーで開く',

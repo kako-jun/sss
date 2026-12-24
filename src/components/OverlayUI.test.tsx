@@ -20,6 +20,16 @@ const undoExclude = vi.fn();
 const deletePickedImage = vi.fn();
 
 vi.mock('../lib/tauri', () => ({
+  getTimeline: () =>
+    Promise.resolve({
+      total: 2,
+      current: 0,
+      items: [
+        { index: 0, path: '/p/0.jpg', isVideo: true, excluded: false },
+        { index: 1, path: '/p/1.jpg', isVideo: true, excluded: false },
+      ],
+    }),
+  getThumbnail: () => Promise.resolve({ kind: 'video' }),
   undoExclude: (...args: unknown[]) => undoExclude(...args),
   deletePickedImage: (...args: unknown[]) => deletePickedImage(...args),
   openInExplorer: (...args: unknown[]) => openInExplorer(...args),
@@ -417,7 +427,7 @@ describe('OverlayUI progress line fade rule (#66レビューshould→2巡目shou
       <OverlayUI image={image} {...requiredProps} isIdle={true} isPausedByUser={true} />,
     );
 
-    const barPositionDiv = container.querySelector('.bottom-6');
+    const barPositionDiv = container.querySelector('[data-overlay="bar"]');
     const fadeWrapper = barPositionDiv?.parentElement;
     expect(fadeWrapper?.className).toContain('opacity-0');
   });
@@ -1026,8 +1036,19 @@ describe('OverlayUI info cluster keeps the filename readable (#114)', () => {
 
   it('widens the bar with the screen (max-w scales with vw) instead of a fixed 576px', () => {
     const { container } = render(<OverlayUI image={makeImage()} {...requiredProps} />);
-    const bar = container.querySelector('.fixed.bottom-6')!;
+    const bar = container.querySelector('[data-overlay="bar"]')!;
     expect(bar.className).toContain('max-w-[max(36rem,40vw)]');
     expect(bar.className).not.toContain('max-w-xl');
+  });
+});
+
+describe('OverlayUI filmstrip tab order (#183)', () => {
+  it('places the strip after the control bar so the bar is reached first', async () => {
+    const { container } = render(
+      <OverlayUI image={makeImage()} {...requiredProps} isIdle={false} onJump={vi.fn()} />,
+    );
+    const strip = await screen.findByRole('group', { name: /サムネイル|thumbnails/i });
+    const bar = container.querySelector('[data-overlay="bar"]')!;
+    expect(bar.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

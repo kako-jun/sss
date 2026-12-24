@@ -41,6 +41,23 @@ pub fn save_full(db: &Database, directory_path: &str, playlist: &Playlist) {
     }
 }
 
+/// サムネイル列のジャンプ後の軽量な永続化（#183）。並び替えは差分で残し、
+/// 追記できなければフル保存する。
+pub fn save_jump(db: &Database, directory_path: &str, playlist: &Playlist, moved: (usize, usize)) {
+    match db.save_playlist_jump(
+        moved.0,
+        moved.1,
+        playlist.next_index(),
+        playlist.history(),
+        playlist.history_position(),
+    ) {
+        Ok(0) => {}
+        Ok(_) => return,
+        Err(e) => eprintln!("Failed to persist playlist state (jump save): {e}"),
+    }
+    save_full(db, directory_path, playlist);
+}
+
 /// `advance`/`go_back` のたびに呼ぶ軽量な永続化。`shuffled_list` には触れない。
 pub fn save_position(db: &Database, playlist: &Playlist) {
     if let Err(e) = db.save_playlist_position(

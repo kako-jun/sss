@@ -119,7 +119,11 @@ function App() {
   // 設定画面を開いている/オーバーレイにホバー中/ユーザーが明示的に一時停止した、の
   // いずれかであれば止まる。initialize()やスキャン完了処理が何を呼ぼうと、この式が
   // 変わらない限り再生は始まらない（「設定画面で再スキャンすると裏で進む」の根絶）。
-  const isPlaying = isInitialized && !isPausedByUser && !isOverlayHovered && !isSettingsOpen;
+  // #183: サムネイル列をキーボードで操作中は、ホバーと同じく自動送りを止める
+  // （送られるとフォーカスが外れ、次の矢印キーが画像送りになってしまう）。
+  const [isStripFocused, setIsStripFocused] = useState(false);
+  const isPlaying =
+    isInitialized && !isPausedByUser && !isOverlayHovered && !isStripFocused && !isSettingsOpen;
 
   const {
     currentImage,
@@ -133,6 +137,7 @@ function App() {
     progressDurationMs,
     loadNextImage,
     loadPreviousImage,
+    jumpTo,
     initialize,
     handleMediaReady,
   } = useSlideshow(displayInterval, isPlaying, totalImages);
@@ -718,7 +723,7 @@ function App() {
           復元後のバックグラウンドスキャン失敗（#65レビュー修正） */}
       {currentImage && bottomNotice && (
         <div
-          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 bg-black/80 backdrop-blur-sm text-white/70 text-xs px-4 py-2 rounded-full border border-white/10 max-w-[90vw] truncate"
+          className="fixed bottom-40 [@media(max-height:360px)]:bottom-20 left-1/2 -translate-x-1/2 z-40 bg-black/80 backdrop-blur-sm text-white/70 text-xs px-4 py-2 rounded-full border border-white/10 max-w-[90vw] truncate"
           title={bottomNotice}
         >
           {bottomNotice}
@@ -730,6 +735,9 @@ function App() {
           残すため、フェードの制御はOverlayUI内部に持たせisIdleを直接渡す）。 */}
       <OverlayUI
         ref={overlayRef}
+        displayToken={displayToken}
+        onJump={jumpTo}
+        onStripFocusChange={setIsStripFocused}
         image={currentImage}
         canGoBack={canGoBack}
         currentPosition={currentPosition}

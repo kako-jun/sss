@@ -22,8 +22,11 @@ const getNextImage = vi.fn();
 const getPreviousImage = vi.fn();
 const undoDisplayCount = vi.fn();
 const getOsLocale = vi.fn();
+const getTimeline = vi.fn();
 
 vi.mock('./lib/tauri', () => ({
+  getTimeline: (...a: unknown[]) => getTimeline(...a),
+  getThumbnail: () => Promise.resolve({ kind: 'video' }),
   getSetting: (...a: unknown[]) => getSetting(...a),
   getLastDirectoryPath: (...a: unknown[]) => getLastDirectoryPath(...a),
   restorePlaylist: (...a: unknown[]) => restorePlaylist(...a),
@@ -121,6 +124,7 @@ beforeEach(() => {
   getLastDirectoryPath.mockReset().mockResolvedValue(null);
   restorePlaylist.mockReset().mockResolvedValue(false);
   rescanLastDirectory.mockReset().mockResolvedValue({ totalFiles: 0 });
+  getTimeline.mockReset().mockResolvedValue(null);
   getPlaylistInfo.mockReset().mockResolvedValue(null);
   getNextImage.mockReset().mockResolvedValue({ kind: 'emptyPlaylist' });
   getPreviousImage.mockReset().mockResolvedValue({ kind: 'noHistory' });
@@ -1324,5 +1328,53 @@ describe('App map thumbnail setting wiring (#145)', () => {
     await waitFor(() => expect(screen.queryByAltText(MAP_ALT)).toBeNull());
     fireEvent.click(screen.getByTestId('stub-map-on'));
     await waitFor(() => expect(screen.getByAltText(MAP_ALT)).toBeTruthy());
+  });
+});
+
+describe('App filmstrip keyboard focus (#183)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('stops auto-advance while the strip has keyboard focus, without pausing', async () => {
+    useRestoredStartupPath();
+    getNextImage.mockResolvedValue(foundImage('/photos/a.jpg'));
+    getTimeline.mockResolvedValue({
+      total: 2,
+      current: 0,
+      items: [0, 1].map((index) => ({
+        index,
+        path: `/photos/${index}.jpg`,
+        isVideo: true,
+        excluded: false,
+      })),
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { container } = render(<App />);
+    await waitFor(() => expect(getNextImage).toHaveBeenCalled());
+    fireEvent.mouseMove(window); // 初期状態は idle で列を取得しない
+    const button = await screen.findByRole('button', { name: '1.jpg' });
+    const img = await waitFor(() => {
+      const el = container.querySelector('img[src^="asset:"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    fireEvent.load(img);
+    const matches = Element.prototype.matches;
+    const spy = vi.spyOn(Element.prototype, 'matches').mockImplementation(function (
+      this: Element,
+      selector: string,
+    ) {
+      return selector === ':focus-visible'
+        ? this === document.activeElement
+        : matches.call(this, selector);
+    });
+    act(() => button.focus());
+    const before = getNextImage.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(getNextImage.mock.calls.length).toBe(before);
+
+    act(() => button.blur());
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(getNextImage.mock.calls.length).toBeGreaterThan(before);
+    spy.mockRestore();
   });
 });

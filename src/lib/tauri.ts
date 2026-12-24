@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   DisplayStats,
   ThumbnailResult,
+  TimelineWindow,
   ExcludeOutcome,
   IgnoreRule,
   ImageNavigationResult,
@@ -243,6 +244,16 @@ export async function getPickedImages(): Promise<string[]> {
  */
 export async function getThumbnail(imagePath: string): Promise<ThumbnailResult> {
   return await invoke<ThumbnailResult>('get_thumbnail', { imagePath });
+}
+
+/** 再生順の一覧の一部を取得する（#183）。`start` を省くと「今」を中心にする。 */
+export async function getTimeline(start: number | null, count: number): Promise<TimelineWindow> {
+  return await invoke<TimelineWindow>('get_timeline', { start, count });
+}
+
+/** サムネイル列で選んだ画像へ飛ぶ（#183）。 */
+export async function jumpToTimeline(index: number, path: string): Promise<ImageNavigationResult> {
+  return await invoke<ImageNavigationResult>('jump_to_timeline', { index, path });
 }
 
 /**
