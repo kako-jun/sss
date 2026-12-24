@@ -419,11 +419,19 @@ pub async fn jump_to_timeline(
         let Some(outcome) = playlist.jump_to(index, &path) else {
             return Ok(ImageNavigationResult::NoHistory);
         };
+        let directory = state
+            .directory_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|d| d.to_string_lossy().into_owned());
         {
             let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
-            match outcome.moved {
-                Some(moved) => playlist_persistence::save_jump(&db, playlist, moved),
-                None => playlist_persistence::save_position(&db, playlist),
+            match (outcome.moved, directory) {
+                (Some(moved), Some(dir)) => {
+                    playlist_persistence::save_jump(&db, &dir, playlist, moved)
+                }
+                _ => playlist_persistence::save_position(&db, playlist),
             }
         }
         let prefetch: Vec<String> = (0..5)

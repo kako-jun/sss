@@ -557,7 +557,7 @@ current item centered. The floating bar sits above it (`bottom-[5.5rem]`) and
 toasts above the bar (`bottom-40`). At window
 height <= 360px the strip is hidden and the bar/toasts return to the edge. It shares the bar's idle fade and
 hover-to-pause. It comes after the bar in DOM/Tab order, is a single Tab stop
-(left/right arrows move inside), hides its scrollbar, and renders only the visible items.
+(left/right arrows move inside, auto-advance is held while it has keyboard focus), hides its scrollbar, and renders only the visible items.
 
 ### Submenus/Dropdowns
 

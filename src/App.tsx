@@ -119,7 +119,11 @@ function App() {
   // 設定画面を開いている/オーバーレイにホバー中/ユーザーが明示的に一時停止した、の
   // いずれかであれば止まる。initialize()やスキャン完了処理が何を呼ぼうと、この式が
   // 変わらない限り再生は始まらない（「設定画面で再スキャンすると裏で進む」の根絶）。
-  const isPlaying = isInitialized && !isPausedByUser && !isOverlayHovered && !isSettingsOpen;
+  // #183: サムネイル列をキーボードで操作中は、ホバーと同じく自動送りを止める
+  // （送られるとフォーカスが外れ、次の矢印キーが画像送りになってしまう）。
+  const [isStripFocused, setIsStripFocused] = useState(false);
+  const isPlaying =
+    isInitialized && !isPausedByUser && !isOverlayHovered && !isStripFocused && !isSettingsOpen;
 
   const {
     currentImage,
@@ -733,6 +737,7 @@ function App() {
         ref={overlayRef}
         displayToken={displayToken}
         onJump={jumpTo}
+        onStripFocusChange={setIsStripFocused}
         image={currentImage}
         canGoBack={canGoBack}
         currentPosition={currentPosition}

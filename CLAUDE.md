@@ -351,7 +351,8 @@ CREATE TABLE playlist_position (
     `playlist_list` には一切触れない）。
   - サムネイル列のジャンプ（#183）は `shuffled_list` の並びを変えるが、全件を
     書き直さず `moves` に差分を追記する（`Database::save_playlist_jump`）。
-    `load_playlist_state` が順に適用し、次のフル保存で消える。
+    `load_playlist_state` が順に適用し、`shuffled_list` の書き直しで消える
+    （トリガー `playlist_list_clears_moves`。旧版のフル保存でも消える）。
   - 起動時は `Database::load_playlist_state` で両テーブルを読み、`directory_path`
     が一致すれば `Playlist::from_persisted` で復元する。JSON列が壊れていても
     エラーにはせず空リストへフォールバックする（#62レビューS3）。特に `history`

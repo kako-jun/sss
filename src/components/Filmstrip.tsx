@@ -5,6 +5,7 @@ import type { TimelineWindow } from '../types';
 import { Thumbnail } from './Settings/Thumbnail';
 
 /** 1枠の一辺（px）と、隣の枠までの送り幅。 */
+import { isFocusVisible } from '../lib/keyboardShortcuts';
 export const FILMSTRIP_ITEM = 64;
 export const FILMSTRIP_STEP = 68;
 /** 見えている範囲の前後に余分に取る件数。 */
@@ -21,8 +22,8 @@ interface FilmstripProps {
   onJump: (index: number, path: string) => Promise<void> | void;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
-  /** フォーカスの出入り（idle 中でもキーボード操作中は見えるようにする判断に使う）。 */
-  onFocusChange?: () => void;
+  /** 列にキーボードのフォーカスがあるか（表示の維持と自動送りの停止に使う）。 */
+  onFocusChange?: (keyboardFocused: boolean) => void;
 }
 
 function baseName(path: string): string {
@@ -56,6 +57,11 @@ export function Filmstrip({
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   // 描画後にフォーカスを移す先。
   const pendingFocusRef = useRef<number | 'current' | null>(null);
+  const onFocusChangeRef = useRef(onFocusChange);
+  useEffect(() => {
+    onFocusChangeRef.current = onFocusChange;
+  });
+  useEffect(() => () => onFocusChangeRef.current?.(false), []);
 
   const visibleCount = Math.ceil((width || window.innerWidth) / FILMSTRIP_STEP) + 1;
 
@@ -63,7 +69,12 @@ export function Filmstrip({
     const id = ++requestRef.current;
     try {
       const result = await getTimeline(start, count);
-      if (id === requestRef.current) setData(result ?? null);
+      if (id !== requestRef.current) return;
+      // 中央へ寄せ直す時に列を操作中なら、フォーカスは新しい「今」へ。
+      if (needsCenterRef.current && scrollRef.current?.contains(document.activeElement)) {
+        pendingFocusRef.current = 'current';
+      }
+      setData(result ?? null);
     } catch (err) {
       console.error('Failed to get timeline:', err);
     }
@@ -83,6 +94,11 @@ export function Filmstrip({
   const hasItems = total > 0;
   // 左右の余白: scrollLeft = index * STEP で index 番目が中央に来る。
   const padding = Math.max(0, (width - FILMSTRIP_ITEM) / 2);
+
+  // 中身が無くなって列が消える時は blur が来ないことがある。
+  useEffect(() => {
+    if (!hasItems) onFocusChangeRef.current?.(false);
+  }, [hasItems]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -194,8 +210,12 @@ export function Filmstrip({
       className="fixed bottom-1 [@media(max-height:360px)]:hidden left-0 right-0 z-40 bg-black/75 backdrop-blur-md border-y border-white/10 py-1.5"
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      onFocus={onFocusChange}
-      onBlur={onFocusChange}
+      onFocus={(e) => {
+        if (isFocusVisible(e.target)) onFocusChange?.(true);
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) onFocusChange?.(false);
+      }}
     >
       <div
         ref={scrollRef}

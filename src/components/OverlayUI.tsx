@@ -96,6 +96,8 @@ interface OverlayUIProps {
   /** 画像が切り替わるたびに増える番号（サムネイル列の取り直しに使う、#183） */
   displayToken?: number;
   /** サムネイル列で選んだ画像へ飛ぶ（#183） */
+  /** #183: サムネイル列のキーボードフォーカスの有無。 */
+  onStripFocusChange?: (focused: boolean) => void;
   onJump?: (index: number, path: string) => Promise<void> | void;
   /**
    * 除外の取り消しが成功した後に呼ぶ（#78）。プレイリストへ画像が戻ったので、
@@ -154,6 +156,7 @@ export const OverlayUI = forwardRef<OverlayUIHandle, OverlayUIProps>(function Ov
     onExcluded,
     displayToken = 0,
     onJump,
+    onStripFocusChange,
     onExcludeUndone,
   },
   ref,
@@ -828,7 +831,10 @@ export const OverlayUI = forwardRef<OverlayUIHandle, OverlayUIProps>(function Ov
             onJump={onJump}
             onMouseEnter={onMouseEnter}
             onMouseLeave={onMouseLeave}
-            onFocusChange={() => setFocusTick((n) => n + 1)}
+            onFocusChange={(focused) => {
+              setFocusTick((n) => n + 1);
+              onStripFocusChange?.(focused);
+            }}
           />
         )}
       </div>

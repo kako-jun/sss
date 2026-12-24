@@ -111,3 +111,21 @@ describe('Filmstrip (#183)', () => {
     expect(stops()).toEqual(['1']);
   });
 });
+
+describe('Filmstrip focus across updates (#183)', () => {
+  it('moves focus to the new current item when the content changes under it', async () => {
+    const at = (current: number) => ({
+      total: 3,
+      current,
+      items: [0, 1, 2].map((i) => item(i)),
+    });
+    getTimeline.mockResolvedValue(at(0));
+    const p = props();
+    const { rerender } = render(<Filmstrip {...p} refreshKey="a" />);
+    const first = await screen.findByRole('button', { name: '0.jpg' });
+    first.focus();
+    getTimeline.mockResolvedValue(at(1));
+    rerender(<Filmstrip {...p} refreshKey="b" />);
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-index')).toBe('1'));
+  });
+});
