@@ -129,3 +129,27 @@ describe('Filmstrip focus across updates (#183)', () => {
     await waitFor(() => expect(document.activeElement?.getAttribute('data-index')).toBe('1'));
   });
 });
+
+describe('Filmstrip focus lost by scrolling away (#183)', () => {
+  it('reports the focus as gone when the focused item is no longer rendered', async () => {
+    getTimeline.mockImplementation((start: number | null, count: number) =>
+      Promise.resolve({
+        total: 1000,
+        current: 0,
+        items: Array.from({ length: count }, (_, i) => item((start ?? 0) + i)),
+      }),
+    );
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(640);
+    const onFocusChange = vi.fn();
+    render(<Filmstrip {...props()} onFocusChange={onFocusChange} />);
+    const first = await screen.findByRole('button', { name: '0.jpg' });
+    first.focus();
+    onFocusChange.mockClear();
+    const scroller = first.closest<HTMLElement>('[data-overlay="filmstrip"]')!;
+    Object.defineProperty(scroller, 'scrollLeft', { value: 500 * 68, writable: true });
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(first.isConnected).toBe(false));
+    await waitFor(() => expect(onFocusChange).toHaveBeenLastCalledWith(false));
+    width.mockRestore();
+  });
+});

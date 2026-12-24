@@ -196,6 +196,12 @@ export function Filmstrip({
     }
   }, [data, focusIndex]);
 
+  // 取り直しでフォーカス中のボタンが消えても blur は来ないので、ここで解除を知らせる。
+  useEffect(() => {
+    if (!data || pendingFocusRef.current !== null) return;
+    if (!scrollRef.current?.contains(document.activeElement)) onFocusChangeRef.current?.(false);
+  }, [data]);
+
   if (!data || !hasItems) return null;
 
   const focusable = data.items.filter((item) => !item.excluded);
