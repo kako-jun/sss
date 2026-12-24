@@ -337,7 +337,8 @@ CREATE TABLE playlist_position (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     next_index INTEGER DEFAULT 0,  -- 消費済み件数(0..=len)。#62レビューM1
     history TEXT,                  -- JSON array（パス。インデックスではない、#62）
-    history_position INTEGER DEFAULT 0
+    history_position INTEGER DEFAULT 0,
+    moves TEXT                     -- JSON [[from,to],…]。ジャンプの並び替え差分（#183）
 );
 ```
 
@@ -348,6 +349,9 @@ CREATE TABLE playlist_position (
   - `advance`/`go_back` のたびは `playlist_position`（next_index/history/
     history_position）だけを軽量更新する（`Database::save_playlist_position`。
     `playlist_list` には一切触れない）。
+  - サムネイル列のジャンプ（#183）は `shuffled_list` の並びを変えるが、全件を
+    書き直さず `moves` に差分を追記する（`Database::save_playlist_jump`）。
+    `load_playlist_state` が順に適用し、次のフル保存で消える。
   - 起動時は `Database::load_playlist_state` で両テーブルを読み、`directory_path`
     が一致すれば `Playlist::from_persisted` で復元する。JSON列が壊れていても
     エラーにはせず空リストへフォールバックする（#62レビューS3）。特に `history`

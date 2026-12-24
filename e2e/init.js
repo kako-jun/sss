@@ -400,6 +400,7 @@
         case 'get_previous_image':
           return { kind: 'noHistory' };
         case 'get_playlist_info':
+          if (sc === 'film') return [filmCurrent + 1, FILM_TOTAL, true];
           if (sc === 'bar') {
             return [
               Number(hashParams.get('pos')) || idx + 1,

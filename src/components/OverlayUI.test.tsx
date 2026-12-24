@@ -20,6 +20,16 @@ const undoExclude = vi.fn();
 const deletePickedImage = vi.fn();
 
 vi.mock('../lib/tauri', () => ({
+  getTimeline: () =>
+    Promise.resolve({
+      total: 2,
+      current: 0,
+      items: [
+        { index: 0, path: '/p/0.jpg', isVideo: true, excluded: false },
+        { index: 1, path: '/p/1.jpg', isVideo: true, excluded: false },
+      ],
+    }),
+  getThumbnail: () => Promise.resolve({ kind: 'video' }),
   undoExclude: (...args: unknown[]) => undoExclude(...args),
   deletePickedImage: (...args: unknown[]) => deletePickedImage(...args),
   openInExplorer: (...args: unknown[]) => openInExplorer(...args),
@@ -1029,5 +1039,16 @@ describe('OverlayUI info cluster keeps the filename readable (#114)', () => {
     const bar = container.querySelector('[data-overlay="bar"]')!;
     expect(bar.className).toContain('max-w-[max(36rem,40vw)]');
     expect(bar.className).not.toContain('max-w-xl');
+  });
+});
+
+describe('OverlayUI filmstrip tab order (#183)', () => {
+  it('places the strip after the control bar so the bar is reached first', async () => {
+    const { container } = render(
+      <OverlayUI image={makeImage()} {...requiredProps} isIdle={false} onJump={vi.fn()} />,
+    );
+    const strip = await screen.findByRole('group', { name: /サムネイル|thumbnails/i });
+    const bar = container.querySelector('[data-overlay="bar"]')!;
+    expect(bar.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

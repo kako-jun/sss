@@ -1104,7 +1104,48 @@ const scenarios = [
       await page.waitForTimeout(5800);
       const held = (await countCalls(page, 'get_next_image')) === nextBefore;
 
+      // キーボード: idle から Tab で操作バー→列。列内は矢印、Enter で飛ぶ。
+      // 自動送りで「今」がずれないように止めてから、マウスを離して idle にする。
+      await realMouseClickByTitle(page, '一時停止');
+      await page.mouse.move(640, 5);
+      await page.waitForTimeout(4000);
+      const focused = () =>
+        page.evaluate(() => {
+          const a = document.activeElement;
+          return a?.closest('[data-overlay="filmstrip"]') ? a.getAttribute('data-index') : null;
+        });
+      let tabs = 0;
+      while (tabs < 20 && (await focused()) === null) {
+        await page.keyboard.press('Tab');
+        await page.waitForTimeout(150);
+        tabs += 1;
+      }
+      const reached = (await focused()) === '66';
+      const prevBefore = await countCalls(page, 'get_previous_image');
+      const nextBeforeKeys = await countCalls(page, 'get_next_image');
+      for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(600);
+      const arrowed =
+        (await focused()) === '86' &&
+        (await countCalls(page, 'get_next_image')) === nextBeforeKeys &&
+        (await countCalls(page, 'get_previous_image')) === prevBefore;
+      await shot('4-keyboard');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector(`${strip} button[data-index="86"][aria-current="true"]`);
+      await page.waitForTimeout(500);
+      const entered = (await focused()) === '86';
+      await page.keyboard.press('Tab');
+      await page.waitForTimeout(200);
+      const singleStop = (await focused()) === null;
+      const position = (await page.locator('[data-overlay="position"]').textContent()) ?? '';
+
       const pass =
+        reached &&
+        tabs <= 10 &&
+        arrowed &&
+        entered &&
+        singleStop &&
+        /87/.test(position) &&
         centered &&
         rendered < 80 &&
         wheeled > 600 &&
@@ -1116,6 +1157,12 @@ const scenarios = [
       return {
         pass,
         detail: JSON.stringify({
+          tabs,
+          reached,
+          arrowed,
+          entered,
+          singleStop,
+          position,
           centered,
           rendered,
           wheeled,

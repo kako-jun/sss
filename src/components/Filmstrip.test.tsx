@@ -83,5 +83,31 @@ describe('Filmstrip (#183)', () => {
     fireEvent(window, new MouseEvent('pointerup'));
     fireEvent.click(target);
     expect(p.onJump).not.toHaveBeenCalled();
+    // ドラッグの印は残らない（次の Enter/Space は効く）
+    await new Promise((r) => setTimeout(r, 0));
+    fireEvent.click(target);
+    expect(p.onJump).toHaveBeenCalledTimes(1);
+  });
+
+  it('has a single tab stop and moves it with the arrow keys, skipping excluded', async () => {
+    getTimeline.mockResolvedValue({
+      total: 4,
+      current: 1,
+      items: [item(0), item(1), item(2, { excluded: true }), item(3)],
+    });
+    const { container } = render(<Filmstrip {...props()} />);
+    const stops = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .filter((b) => b.tabIndex === 0)
+        .map((b) => b.dataset.index);
+    const current = await screen.findByRole('button', { name: '1.jpg' });
+    expect(stops()).toEqual(['1']);
+    current.focus();
+    fireEvent.keyDown(current, { key: 'ArrowRight' });
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-index')).toBe('3'));
+    expect(stops()).toEqual(['3']);
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    await waitFor(() => expect(document.activeElement).toBe(current));
+    expect(stops()).toEqual(['1']);
   });
 });

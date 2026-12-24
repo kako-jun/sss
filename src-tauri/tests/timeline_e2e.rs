@@ -66,12 +66,16 @@ fn jumping_ahead_counts_once_and_the_cycle_stays_fair() {
     block_on(jump_to_timeline(0, first.clone(), state.clone())).unwrap();
     assert_eq!(count(&app, &first), 1);
 
-    // 古い指定は何も起こさない
-    let stale = block_on(jump_to_timeline(3, "/nope.jpg".into(), state.clone()));
-    assert!(matches!(
-        stale.unwrap(),
-        ImageNavigationResult::LoadFailed | ImageNavigationResult::NoHistory
-    ));
+    // 古い指定（実在するパスだが位置が違う）は NoHistory で何も変えない
+    let before = block_on(get_timeline(Some(0), 100, state.clone())).unwrap();
+    let stale = block_on(jump_to_timeline(3, target.clone(), state.clone())).unwrap();
+    assert!(
+        matches!(stale, ImageNavigationResult::NoHistory),
+        "{stale:?}"
+    );
+    let after = block_on(get_timeline(Some(0), 100, state.clone())).unwrap();
+    assert_eq!(before.current, after.current);
+    assert_eq!(count(&app, &target), 1);
 
     // 一巡の終わりまで進めると全件ちょうど1回
     for _ in 0..7 {

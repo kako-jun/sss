@@ -419,7 +419,13 @@ pub async fn jump_to_timeline(
         let Some(outcome) = playlist.jump_to(index, &path) else {
             return Ok(ImageNavigationResult::NoHistory);
         };
-        persist_playlist_after_advance(&state, playlist, outcome.list_changed);
+        {
+            let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+            match outcome.moved {
+                Some(moved) => playlist_persistence::save_jump(&db, playlist, moved),
+                None => playlist_persistence::save_position(&db, playlist),
+            }
+        }
         let prefetch: Vec<String> = (0..5)
             .filter_map(|i| playlist.peek_next_n(i).cloned())
             .collect();

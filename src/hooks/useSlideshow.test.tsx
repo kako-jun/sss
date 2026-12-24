@@ -11,11 +11,13 @@ import { renderHook, act } from '@testing-library/react';
 const getNextImage = vi.fn();
 const getPreviousImage = vi.fn();
 const undoDisplayCount = vi.fn();
+const jumpToTimeline = vi.fn();
 
 vi.mock('../lib/tauri', () => ({
   getNextImage: (...a: unknown[]) => getNextImage(...a),
   getPreviousImage: (...a: unknown[]) => getPreviousImage(...a),
   undoDisplayCount: (...a: unknown[]) => undoDisplayCount(...a),
+  jumpToTimeline: (...a: unknown[]) => jumpToTimeline(...a),
 }));
 
 import { useSlideshow } from './useSlideshow';
@@ -42,6 +44,7 @@ function found(path: string, isVideo = false): ImageNavigationResult {
 beforeEach(() => {
   getNextImage.mockReset();
   getPreviousImage.mockReset();
+  jumpToTimeline.mockReset();
   undoDisplayCount.mockReset();
   undoDisplayCount.mockResolvedValue(undefined);
 });
@@ -1255,5 +1258,43 @@ describe('media watchdog (#120)', () => {
     expect(warn.mock.calls.some((c) => String(c[0]).includes('undo_display_count took'))).toBe(
       true,
     );
+  });
+});
+
+describe('jumpTo (#183)', () => {
+  it('shows the chosen image', async () => {
+    jumpToTimeline.mockResolvedValue(found('/p/5.jpg'));
+    const { result } = renderHook(() => useSlideshow());
+    await act(() => result.current.jumpTo(5, '/p/5.jpg'));
+    expect(jumpToTimeline).toHaveBeenCalledWith(5, '/p/5.jpg');
+    expect(result.current.currentImage?.path).toBe('/p/5.jpg');
+    expect(getNextImage).not.toHaveBeenCalled();
+  });
+
+  it('moves on to the next image when the target cannot be loaded', async () => {
+    jumpToTimeline.mockResolvedValue({ kind: 'loadFailed' });
+    getNextImage.mockResolvedValue(found('/p/next.jpg'));
+    const { result } = renderHook(() => useSlideshow());
+    await act(() => result.current.jumpTo(5, '/p/gone.jpg'));
+    expect(getNextImage).toHaveBeenCalledTimes(1);
+    expect(result.current.currentImage?.path).toBe('/p/next.jpg');
+  });
+
+  it('is ignored while another navigation is in flight', async () => {
+    let release: (r: ImageNavigationResult) => void = () => {};
+    getNextImage.mockReturnValue(
+      new Promise<ImageNavigationResult>((r) => {
+        release = r;
+      }),
+    );
+    const { result } = renderHook(() => useSlideshow());
+    await act(async () => {
+      const pending = result.current.loadNextImage();
+      await result.current.jumpTo(5, '/p/5.jpg');
+      release(found('/p/a.jpg'));
+      await pending;
+    });
+    expect(jumpToTimeline).not.toHaveBeenCalled();
+    expect(result.current.currentImage?.path).toBe('/p/a.jpg');
   });
 });

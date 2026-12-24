@@ -412,6 +412,10 @@ export const OverlayUI = forwardRef<OverlayUIHandle, OverlayUIProps>(function Ov
   const barKeyboardFocused =
     !!active && !!barContainerRef.current?.contains(active) && isFocusVisible(active);
   const mapVisible = showMapThumbnail && (!isIdle || barKeyboardFocused);
+  // #183: サムネイル列は、バーか列にキーボードのフォーカスがある間も取得する。
+  const overlayKeyboardFocused =
+    barKeyboardFocused ||
+    (!!active && !!active.closest('[data-overlay="filmstrip"]') && isFocusVisible(active));
   const tileUrl = useMemo(() => {
     if (!mapVisible || !hasGps || !image?.exif?.gpsLatitude || !image?.exif?.gpsLongitude)
       return null;
@@ -524,17 +528,6 @@ export const OverlayUI = forwardRef<OverlayUIHandle, OverlayUIProps>(function Ov
           >
             {statusMessage}
           </div>
-        )}
-
-        {/* #183: 再生順のサムネイル列（画面下端）。操作バーと同じくホバー中は再生を止める。 */}
-        {onJump && (
-          <Filmstrip
-            active={!isIdle}
-            refreshKey={`${displayToken}:${totalImages}`}
-            onJump={onJump}
-            onMouseEnter={onMouseEnter}
-            onMouseLeave={onMouseLeave}
-          />
         )}
 
         {/* フローティングの操作バー。#66視覚刷新: 画面幅いっぱいの2段グリッドバーを
@@ -825,6 +818,19 @@ export const OverlayUI = forwardRef<OverlayUIHandle, OverlayUIProps>(function Ov
             </div>
           </div>
         </div>
+
+        {/* #183: 再生順のサムネイル列（画面下端）。操作バーと同じくホバー中は再生を止める。
+            Tab 順のため DOM では操作バーの後ろに置く。 */}
+        {onJump && (
+          <Filmstrip
+            active={!isIdle || overlayKeyboardFocused}
+            refreshKey={`${displayToken}:${totalImages}`}
+            onJump={onJump}
+            onMouseEnter={onMouseEnter}
+            onMouseLeave={onMouseLeave}
+            onFocusChange={() => setFocusTick((n) => n + 1)}
+          />
+        )}
       </div>
     </>
   );

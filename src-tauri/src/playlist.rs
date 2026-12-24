@@ -12,8 +12,8 @@ pub const HISTORY_LIMIT: usize = 100;
 pub struct JumpOutcome {
     /// 新規の表示なので表示回数を加算する。
     pub should_count: bool,
-    /// `shuffled_list` の並びが変わったのでフル保存が要る。
-    pub list_changed: bool,
+    /// `shuffled_list` の並びを変えた場合の `(移動元, 移動先)`（差分保存用）。
+    pub moved: Option<(usize, usize)>,
 }
 
 /// プレイリスト管理
@@ -214,7 +214,7 @@ impl Playlist {
             self.history_position = index;
             return Some(JumpOutcome {
                 should_count: false,
-                list_changed: false,
+                moved: None,
             });
         }
         let ahead = index - self.history.len();
@@ -228,7 +228,7 @@ impl Playlist {
         self.history_position = self.history.len() - 1;
         Some(JumpOutcome {
             should_count: true,
-            list_changed: ahead > 0,
+            moved: (ahead > 0).then_some((start + ahead, start)),
         })
     }
 
@@ -1243,7 +1243,7 @@ mod tests {
         let skipped: Vec<String> = timeline(&p)[3..8].to_vec();
         let target = p.timeline_path(8).unwrap().clone();
         let outcome = p.jump_to(8, &target).unwrap();
-        assert!(outcome.should_count && outcome.list_changed);
+        assert!(outcome.should_count && outcome.moved.is_some());
         assert_eq!(p.current(), Some(&target));
         assert_eq!(p.current_position(), 4);
         assert_eq!(p.timeline_current(), Some(3));
@@ -1264,7 +1264,7 @@ mod tests {
         let mut p = numbered(5);
         p.advance();
         let next = p.timeline_path(1).unwrap().clone();
-        assert!(!p.jump_to(1, &next).unwrap().list_changed);
+        assert!(p.jump_to(1, &next).unwrap().moved.is_none());
         let last = p.timeline_path(4).unwrap().clone();
         assert!(p.jump_to(4, &last).unwrap().should_count);
         assert_eq!(p.current(), Some(&last));
@@ -1280,7 +1280,7 @@ mod tests {
         let before = p.shuffled_list().to_vec();
         let target = p.timeline_path(1).unwrap().clone();
         let outcome = p.jump_to(1, &target).unwrap();
-        assert!(!outcome.should_count && !outcome.list_changed);
+        assert!(!outcome.should_count && outcome.moved.is_none());
         assert_eq!(p.current(), Some(&target));
         assert_eq!(p.next_index(), 5);
         assert_eq!(p.shuffled_list(), before.as_slice());

@@ -21,6 +21,8 @@ interface FilmstripProps {
   onJump: (index: number, path: string) => Promise<void> | void;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
+  /** フォーカスの出入り（idle 中でもキーボード操作中は見えるようにする判断に使う）。 */
+  onFocusChange?: () => void;
 }
 
 function baseName(path: string): string {
@@ -38,6 +40,7 @@ export function Filmstrip({
   onJump,
   onMouseEnter,
   onMouseLeave,
+  onFocusChange,
 }: FilmstripProps) {
   const t = useT();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -49,6 +52,10 @@ export function Filmstrip({
   const requestRef = useRef(0);
   const needsCenterRef = useRef(true);
   const draggedRef = useRef(false);
+  // Tab で止まるのは列全体で1か所。矢印キーで移した位置（null は「今」）。
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
+  // 描画後にフォーカスを移す先。
+  const pendingFocusRef = useRef<number | 'current' | null>(null);
 
   const visibleCount = Math.ceil((width || window.innerWidth) / FILMSTRIP_STEP) + 1;
 
@@ -66,6 +73,7 @@ export function Filmstrip({
   useEffect(() => {
     if (!active) return;
     needsCenterRef.current = true;
+    setFocusIndex(null);
     void fetchWindow(null, visibleCount + OVERSCAN * 2);
     // 幅の変化は下のスクロール追従が拾う。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -123,6 +131,10 @@ export function Filmstrip({
       if (draggedRef.current) el.scrollLeft = startLeft - dx;
     };
     const up = () => {
+      // 直後の click だけを無効にする（残すと次の Enter/Space が無視される）。
+      window.setTimeout(() => {
+        draggedRef.current = false;
+      }, 0);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
@@ -134,26 +146,68 @@ export function Filmstrip({
 
   const handleClick = async (index: number, path: string) => {
     if (draggedRef.current || index === data?.current) return;
+    if (scrollRef.current?.contains(document.activeElement)) pendingFocusRef.current = 'current';
     await onJump(index, path);
     setReload((n) => n + 1);
   };
 
+  // 左右の矢印で列の中を移動する（空き枠は飛ばす）。
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+    const el = scrollRef.current;
+    const from = Number((e.target as HTMLElement).dataset.index ?? NaN);
+    if (!step || !el || !data || Number.isNaN(from)) return;
+    e.preventDefault();
+    let next = from + step;
+    while (data.items.some((item) => item.index === next && item.excluded)) next += step;
+    if (next < 0 || next >= data.total) return;
+    pendingFocusRef.current = next;
+    setFocusIndex(next);
+    el.scrollLeft = next * FILMSTRIP_STEP;
+    setScrollLeft(el.scrollLeft);
+  };
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (pending === null || !data) return;
+    // ジャンプ後は、取り直しで「今」が中央に来てから移す。
+    const index = pending === 'current' ? data.current : pending;
+    const button = scrollRef.current?.querySelector<HTMLButtonElement>(`[data-index="${index}"]`);
+    if (!button) return;
+    if (pending !== 'current' || button.getAttribute('aria-current')) {
+      pendingFocusRef.current = null;
+      button.focus({ preventScroll: true });
+    }
+  }, [data, focusIndex]);
+
   if (!data || !hasItems) return null;
+
+  const focusable = data.items.filter((item) => !item.excluded);
+  const tabStop = (
+    focusable.find((item) => item.index === focusIndex) ??
+    focusable.find((item) => item.index === data.current) ??
+    focusable[0]
+  )?.index;
 
   return (
     <div
       className="fixed bottom-1 [@media(max-height:360px)]:hidden left-0 right-0 z-40 bg-black/75 backdrop-blur-md border-y border-white/10 py-1.5"
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      onFocus={onFocusChange}
+      onBlur={onFocusChange}
     >
       <div
         ref={scrollRef}
         data-overlay="filmstrip"
         role="group"
         aria-label={t('filmstripLabel')}
+        // スクロール枠自体は Tab で止めない（Chrome はスクロール領域もフォーカス対象にする）。
+        tabIndex={-1}
         className="overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onScroll={(e) => setScrollLeft(e.currentTarget.scrollLeft)}
         onWheel={handleWheel}
+        onKeyDown={handleKeyDown}
         onPointerDown={handlePointerDown}
         onMouseDown={(e) => e.preventDefault()}
       >
@@ -188,11 +242,12 @@ export function Filmstrip({
                 key={`${item.index}:${item.path}`}
                 type="button"
                 data-index={item.index}
+                tabIndex={item.index === tabStop ? 0 : -1}
                 aria-current={isCurrent ? 'true' : undefined}
                 aria-label={name}
                 title={name}
                 onClick={() => void handleClick(item.index, item.path)}
-                className={`absolute top-0 rounded-lg overflow-hidden border-2 transition-opacity ${
+                className={`absolute top-0 rounded-lg overflow-hidden border-2 transition-opacity focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white focus-visible:opacity-100 ${
                   isCurrent
                     ? 'border-white/90'
                     : `border-transparent hover:border-white/50 hover:opacity-100 ${isPast ? 'opacity-50' : 'opacity-80'}`
