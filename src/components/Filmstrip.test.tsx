@@ -1,0 +1,87 @@
+// @vitest-environment jsdom
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Filmstrip } from './Filmstrip';
+
+const getTimeline = vi.fn();
+const getThumbnail = vi.fn();
+vi.mock('../lib/tauri', () => ({
+  getTimeline: (...a: unknown[]) => getTimeline(...a),
+  getThumbnail: (...a: unknown[]) => getThumbnail(...a),
+}));
+vi.mock('@tauri-apps/api/core', () => ({ convertFileSrc: (p: string) => p }));
+
+const item = (index: number, extra: object = {}) => ({
+  index,
+  path: `/p/${index}.jpg`,
+  isVideo: false,
+  excluded: false,
+  ...extra,
+});
+
+const props = () => ({
+  active: true,
+  refreshKey: '1',
+  onJump: vi.fn(),
+  onMouseEnter: vi.fn(),
+  onMouseLeave: vi.fn(),
+});
+
+describe('Filmstrip (#183)', () => {
+  beforeEach(() => {
+    getThumbnail.mockResolvedValue({ kind: 'video' });
+    getTimeline.mockResolvedValue({
+      total: 4,
+      current: 1,
+      items: [item(0), item(1), item(2), item(3, { excluded: true })],
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('marks the current item, names each one, and hides excluded content', async () => {
+    const { container } = render(<Filmstrip {...props()} />);
+    const current = await screen.findByRole('button', { name: '1.jpg' });
+    expect(current.getAttribute('aria-current')).toBe('true');
+    expect(current.getAttribute('title')).toBe('1.jpg');
+    expect(screen.queryByRole('button', { name: '3.jpg' })).toBeNull();
+    expect(container.querySelector('[data-excluded]')).not.toBeNull();
+  });
+
+  it('jumps on click except for the current item, then reloads', async () => {
+    const p = props();
+    render(<Filmstrip {...p} />);
+    fireEvent.click(await screen.findByRole('button', { name: '1.jpg' }));
+    expect(p.onJump).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '2.jpg' }));
+    expect(p.onJump).toHaveBeenCalledWith(2, '/p/2.jpg');
+    await waitFor(() => expect(getTimeline).toHaveBeenCalledTimes(2));
+  });
+
+  it('does not fetch while hidden', () => {
+    const { container } = render(<Filmstrip {...props()} active={false} />);
+    expect(getTimeline).not.toHaveBeenCalled();
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('refetches when the displayed image changes', async () => {
+    const p = props();
+    const { rerender } = render(<Filmstrip {...p} />);
+    await screen.findByRole('button', { name: '1.jpg' });
+    rerender(<Filmstrip {...p} refreshKey="2" />);
+    await waitFor(() => expect(getTimeline).toHaveBeenCalledTimes(2));
+  });
+
+  it('a mouse drag scrolls without jumping', async () => {
+    const p = props();
+    render(<Filmstrip {...p} />);
+    const target = await screen.findByRole('button', { name: '2.jpg' });
+    fireEvent(target, new MouseEvent('pointerdown', { bubbles: true, clientX: 100 }));
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 20 }));
+    fireEvent(window, new MouseEvent('pointerup'));
+    fireEvent.click(target);
+    expect(p.onJump).not.toHaveBeenCalled();
+  });
+});

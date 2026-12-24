@@ -417,7 +417,7 @@ describe('OverlayUI progress line fade rule (#66レビューshould→2巡目shou
       <OverlayUI image={image} {...requiredProps} isIdle={true} isPausedByUser={true} />,
     );
 
-    const barPositionDiv = container.querySelector('.bottom-6');
+    const barPositionDiv = container.querySelector('[data-overlay="bar"]');
     const fadeWrapper = barPositionDiv?.parentElement;
     expect(fadeWrapper?.className).toContain('opacity-0');
   });
@@ -1026,7 +1026,7 @@ describe('OverlayUI info cluster keeps the filename readable (#114)', () => {
 
   it('widens the bar with the screen (max-w scales with vw) instead of a fixed 576px', () => {
     const { container } = render(<OverlayUI image={makeImage()} {...requiredProps} />);
-    const bar = container.querySelector('.fixed.bottom-6')!;
+    const bar = container.querySelector('[data-overlay="bar"]')!;
     expect(bar.className).toContain('max-w-[max(36rem,40vw)]');
     expect(bar.className).not.toContain('max-w-xl');
   });

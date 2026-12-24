@@ -1,5 +1,6 @@
 use crate::cache_worker::CACHE_WAIT_TIMEOUT;
 use crate::commands::types::AppState;
+use crate::ignore::{IgnoreFilter, IgnoreRule};
 use crate::image_processor::{
     extract_date_only, get_display_dimensions, get_exif_info, is_video_file, plan_cache_file,
     requires_synchronous_cache, ImageInfo,
@@ -301,6 +302,148 @@ pub async fn get_previous_image(
     }
 
     Ok(ImageNavigationResult::LoadFailed)
+}
+
+/// サムネイル列の1件（#183）。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineItem {
+    pub index: usize,
+    pub path: String,
+    pub is_video: bool,
+    /// 除外ルールに当たるがまだ再スキャンで外れていないもの（列では中身を見せない）。
+    pub excluded: bool,
+}
+
+/// 再生順の一覧の一部（#183）。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineWindow {
+    pub total: usize,
+    pub current: Option<usize>,
+    pub items: Vec<TimelineItem>,
+}
+
+/// 1回の `get_timeline` で返す件数の上限（見える分だけ取るため）。
+pub const TIMELINE_MAX_COUNT: usize = 200;
+
+/// 再生順の一覧（履歴＋今の巡の残り）の `start` から `count` 件を返す（#183）。
+/// `start` が `None` なら「今」を中心にする。状態は変えない。
+#[tauri::command]
+pub async fn get_timeline(
+    start: Option<usize>,
+    count: usize,
+    state: State<'_, AppState>,
+) -> Result<TimelineWindow, String> {
+    let count = count.min(TIMELINE_MAX_COUNT);
+    let (total, current, paths) = {
+        let lock = state.playlist.lock().unwrap_or_else(|e| e.into_inner());
+        match lock.as_ref() {
+            Some(playlist) => {
+                let total = playlist.timeline_len();
+                let current = playlist.timeline_current();
+                let start = start.unwrap_or_else(|| current.unwrap_or(0).saturating_sub(count / 2));
+                let paths: Vec<(usize, String)> = (start..total.min(start.saturating_add(count)))
+                    .filter_map(|i| playlist.timeline_path(i).map(|p| (i, p.clone())))
+                    .collect();
+                (total, current, paths)
+            }
+            None => (0, None, Vec::new()),
+        }
+    };
+
+    let rules: Vec<IgnoreRule> = {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        db.get_ignore_rules()
+            .map_err(|e| format!("Failed to get ignore rules: {e}"))?
+            .into_iter()
+            .map(|(pattern, rule_type)| IgnoreRule { pattern, rule_type })
+            .collect()
+    };
+    let filter = IgnoreFilter::from_rules(&rules);
+    let root = state
+        .directory_path
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_default();
+
+    let items = paths
+        .into_iter()
+        .map(|(index, path)| {
+            let p = Path::new(&path);
+            TimelineItem {
+                index,
+                is_video: is_video_file(p),
+                excluded: filter.is_ignored(p, &root),
+                path,
+            }
+        })
+        .collect();
+
+    Ok(TimelineWindow {
+        total,
+        current,
+        items,
+    })
+}
+
+/// サムネイル列から選んだ画像へ飛ぶ（#183）。
+///
+/// 未表示の画像へ飛んだ場合は表示回数を1加算し、その巡では再び出ない。履歴内なら
+/// 「前へ」と同じで加算しない。一覧が変わっていて `index`/`path` が合わないときは
+/// 何もせず `NoHistory` を返す。
+#[tauri::command]
+pub async fn jump_to_timeline(
+    index: usize,
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<ImageNavigationResult, String> {
+    let apply_rotation = {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        crate::settings_store::get_bool_setting(&db, crate::settings_store::APPLY_EXIF_ROTATION_KEY)
+    };
+    if !directory_root_is_accessible(&state) {
+        return Ok(ImageNavigationResult::RootUnavailable);
+    }
+    // 消えたファイルは消費せずに返す。
+    if !Path::new(&path).exists() {
+        return Ok(ImageNavigationResult::LoadFailed);
+    }
+
+    let (outcome, prefetch_paths) = {
+        let mut lock = state.playlist.lock().unwrap_or_else(|e| e.into_inner());
+        let playlist = lock
+            .as_mut()
+            .ok_or_else(|| "Playlist not initialized".to_string())?;
+        let Some(outcome) = playlist.jump_to(index, &path) else {
+            return Ok(ImageNavigationResult::NoHistory);
+        };
+        persist_playlist_after_advance(&state, playlist, outcome.list_changed);
+        let prefetch: Vec<String> = (0..5)
+            .filter_map(|i| playlist.peek_next_n(i).cloned())
+            .collect();
+        (outcome, prefetch)
+    };
+
+    match get_image_info_internal(&path, &state, apply_rotation).await? {
+        ImageLookup::Found(info) => {
+            if outcome.should_count {
+                let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = db.increment_display_count(&path);
+                drop(db);
+                *state
+                    .last_incremented_display
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
+            }
+            enqueue_prefetch(&state, prefetch_paths, apply_rotation);
+            Ok(ImageNavigationResult::Found(info))
+        }
+        ImageLookup::Missing | ImageLookup::ProcessingFailed => {
+            Ok(ImageNavigationResult::LoadFailed)
+        }
+    }
 }
 
 /// 画像情報を取得（内部ヘルパー関数）

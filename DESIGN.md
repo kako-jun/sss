@@ -218,7 +218,7 @@ rows" and "error" can't be confused.
 
 ### Soft Skip Toast (#120)
 
-Shown at the bottom (`fixed bottom-20`, the same pill as the folder-unavailable /
+Shown at the bottom (`fixed bottom-40`, the same pill as the folder-unavailable /
 scan-failure notice: `bg-black/80 backdrop-blur-sm text-white/70 text-xs px-4 py-2
 rounded-full border border-white/10`) while broken/0-byte photos are being skipped,
 from the 3rd consecutive failure; it disappears as soon as a photo renders (or ~6s
@@ -460,7 +460,7 @@ three flex clusters — info (truncating, `flex-1 min-w-0`) · primary transport
 controls (fixed) · secondary actions (fixed):
 
 ```
-Container: fixed bottom-6 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-[max(36rem,40vw)]
+Container: fixed bottom-[5.5rem] left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-[max(36rem,40vw)]
 Bar:       flex items-center gap-1 bg-black/75 backdrop-blur-md
            rounded-2xl border border-white/10 pl-2 pr-1.5 py-1.5 shadow-2xl
 ```
@@ -542,6 +542,21 @@ width scales with the screen (`max-w-[max(36rem,40vw)]`: 576px up to 1440px wide
 Progress no longer lives inside the bar. It's an independent full-width hairline
 at the very bottom edge of the screen (`fixed bottom-0 left-0 right-0 h-0.5`),
 so it always spans the whole photo regardless of the bar's own max-width.
+
+### Filmstrip (#183)
+
+```
+Container: fixed bottom-1 left-0 right-0 z-40 bg-black/75 backdrop-blur-md
+           border-y border-white/10 py-1.5
+Item:      64x64 (step 68px) rounded-lg border-2
+           current = border-white/90, past = opacity-50, upcoming = opacity-80
+```
+
+Full-width strip just above the progress line, in playback order, with the
+current item centered. The floating bar sits above it (`bottom-[5.5rem]`) and
+toasts above the bar (`bottom-40`). At window
+height <= 360px the strip is hidden and the bar/toasts return to the edge. It shares the bar's idle fade and
+hover-to-pause, hides its scrollbar, and renders only the visible items.
 
 ### Submenus/Dropdowns
 

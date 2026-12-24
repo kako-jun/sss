@@ -32,6 +32,7 @@ import { useT, useLocale } from '../lib/i18n';
 import { formatCapturedDate } from '../lib/formatCapturedDate';
 import { splitFileName, isRtlName } from '../lib/fileNameParts';
 import { useFixedWidthVar } from '../hooks/useFixedWidthVar';
+import { Filmstrip } from './Filmstrip';
 import {
   resolveExcludeErrorMessage,
   resolveOpenInExplorerErrorMessage,
@@ -92,6 +93,10 @@ interface OverlayUIProps {
    * 「プレイリスト情報の再取得」の両方を行う想定。
    */
   onExcluded?: () => void;
+  /** 画像が切り替わるたびに増える番号（サムネイル列の取り直しに使う、#183） */
+  displayToken?: number;
+  /** サムネイル列で選んだ画像へ飛ぶ（#183） */
+  onJump?: (index: number, path: string) => Promise<void> | void;
   /**
    * 除外の取り消しが成功した後に呼ぶ（#78）。プレイリストへ画像が戻ったので、
    * 位置/総数の再取得や、除外で空になっていた場合の表示再開を呼び出し側が行う。
@@ -147,6 +152,8 @@ export const OverlayUI = forwardRef<OverlayUIHandle, OverlayUIProps>(function Ov
     onMouseLeave,
     onTogglePause,
     onExcluded,
+    displayToken = 0,
+    onJump,
     onExcludeUndone,
   },
   ref,
@@ -443,7 +450,7 @@ export const OverlayUI = forwardRef<OverlayUIHandle, OverlayUIProps>(function Ov
         undoFocusRef.current = false;
         syncUndoTimer();
       }}
-      className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-black/80 backdrop-blur-sm text-white/70 text-xs pl-4 pr-2 py-1.5 rounded-full border border-white/10 max-w-[90vw]"
+      className="fixed bottom-40 [@media(max-height:360px)]:bottom-20 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-black/80 backdrop-blur-sm text-white/70 text-xs pl-4 pr-2 py-1.5 rounded-full border border-white/10 max-w-[90vw]"
     >
       <span className="truncate min-w-0" title={undoToast.message}>
         {undoToast.message}
@@ -512,11 +519,22 @@ export const OverlayUI = forwardRef<OverlayUIHandle, OverlayUIProps>(function Ov
             max-w-[90vw]+truncateを付ける。 */}
         {statusMessage && (
           <div
-            className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-black/80 backdrop-blur-sm text-white/70 text-xs px-4 py-2 rounded-full border border-white/10 whitespace-nowrap max-w-[90vw] truncate"
+            className="fixed bottom-40 [@media(max-height:360px)]:bottom-20 left-1/2 -translate-x-1/2 z-50 bg-black/80 backdrop-blur-sm text-white/70 text-xs px-4 py-2 rounded-full border border-white/10 whitespace-nowrap max-w-[90vw] truncate"
             title={statusMessage}
           >
             {statusMessage}
           </div>
+        )}
+
+        {/* #183: 再生順のサムネイル列（画面下端）。操作バーと同じくホバー中は再生を止める。 */}
+        {onJump && (
+          <Filmstrip
+            active={!isIdle}
+            refreshKey={`${displayToken}:${totalImages}`}
+            onJump={onJump}
+            onMouseEnter={onMouseEnter}
+            onMouseLeave={onMouseLeave}
+          />
         )}
 
         {/* フローティングの操作バー。#66視覚刷新: 画面幅いっぱいの2段グリッドバーを
@@ -540,7 +558,8 @@ export const OverlayUI = forwardRef<OverlayUIHandle, OverlayUIProps>(function Ov
             影響を受けず、キーボード操作は従来通り機能する。 */}
         <div
           ref={barContainerRef}
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-[max(36rem,40vw)]"
+          data-overlay="bar"
+          className="fixed bottom-[5.5rem] [@media(max-height:360px)]:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-[max(36rem,40vw)]"
           onMouseEnter={onMouseEnter}
           onMouseLeave={onMouseLeave}
           onFocus={() => setFocusTick((n) => n + 1)}
@@ -775,7 +794,7 @@ export const OverlayUI = forwardRef<OverlayUIHandle, OverlayUIProps>(function Ov
                         <ChevronLeft size={12} className="ml-auto" />
                       </button>
                       {showExcludeSubmenu && (
-                        <div className="absolute right-full bottom-0 mr-[11px] max-[430px]:right-0 max-[430px]:bottom-full max-[430px]:mr-0 max-[430px]:mb-1 max-[430px]:max-h-[calc(100vh-198px)] max-[430px]:overflow-y-auto max-[430px]:[@media(max-height:360px)]:[&>button]:py-1 bg-black/90 rounded-xl shadow-2xl border border-white/10 p-1.5 space-y-0.5 w-48 z-50 backdrop-blur-md">
+                        <div className="absolute right-full bottom-0 mr-[11px] max-[430px]:right-0 max-[430px]:bottom-full max-[430px]:mr-0 max-[430px]:mb-1 max-[430px]:max-h-[calc(100vh-262px)] max-[430px]:[@media(max-height:360px)]:max-h-[calc(100vh-198px)] max-[430px]:overflow-y-auto max-[430px]:[@media(max-height:360px)]:[&>button]:py-1 bg-black/90 rounded-xl shadow-2xl border border-white/10 p-1.5 space-y-0.5 w-48 z-50 backdrop-blur-md">
                           <button
                             onClick={() => handleExclude('date')}
                             onMouseDown={guardButtonMouseDown}

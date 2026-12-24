@@ -217,6 +217,8 @@ pub fn run() {
             commands::image::get_next_image,
             commands::image::get_previous_image,
             commands::image::undo_display_count,
+            commands::image::get_timeline,
+            commands::image::jump_to_timeline,
             commands::file_operations::open_in_explorer,
             commands::stats::get_playlist_info,
             commands::settings::get_last_directory_path,

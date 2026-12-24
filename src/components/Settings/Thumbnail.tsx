@@ -21,7 +21,17 @@ function baseName(path: string): string {
  * 小さな JPEG を表示する。画面に入ってから初めて要求する（100 件の履歴を開いても
  * 見えている分だけ生成される）。動画は静止画が無いのでアイコンとファイル名で示す。
  */
-export function Thumbnail({ path }: { path: string }) {
+export function Thumbnail({
+  path,
+  compact = false,
+  delayMs = 0,
+}: {
+  path: string;
+  /** 小さい枠（#183のサムネイル列）。ファイル名のラベルを出さない。 */
+  compact?: boolean;
+  /** 速いスクロールで通過しただけの枠は生成を要求しないための待ち時間。 */
+  delayMs?: number;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   // 結果は「どのパスのものか」と一緒に持つ。`path` prop が変わったとき（リスト再利用で
   // キーが変わらない場合など）に、前のパスのサムネイル/動画ラベルを新しいパスの下に
@@ -50,25 +60,30 @@ export function Thumbnail({ path }: { path: string }) {
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
-    getThumbnail(path)
-      .then((result) => {
-        if (cancelled) return;
-        setLoaded({
-          path,
-          state:
-            result.kind === 'image'
-              ? { status: 'image', src: convertFileSrc(result.path) }
-              : { status: 'video' },
+    const load = () =>
+      getThumbnail(path)
+        .then((result) => {
+          if (cancelled) return;
+          setLoaded({
+            path,
+            state:
+              result.kind === 'image'
+                ? { status: 'image', src: convertFileSrc(result.path) }
+                : { status: 'video' },
+          });
+        })
+        .catch((err) => {
+          console.error('Failed to load thumbnail:', err);
+          if (!cancelled) setLoaded({ path, state: { status: 'failed' } });
         });
-      })
-      .catch((err) => {
-        console.error('Failed to load thumbnail:', err);
-        if (!cancelled) setLoaded({ path, state: { status: 'failed' } });
-      });
+    let timer: number | undefined;
+    if (delayMs > 0) timer = window.setTimeout(() => void load(), delayMs);
+    else void load();
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [path, visible]);
+  }, [path, visible, delayMs]);
 
   // 動画・失敗はどちらもアイコン+ファイル名で示す（何のファイルか分かるように）。
   const iconLabel =
@@ -97,7 +112,9 @@ export function Thumbnail({ path }: { path: string }) {
       {iconLabel && (
         <div className="flex flex-col items-center gap-1 px-2 text-white/50 max-w-full">
           {iconLabel}
-          <span className="text-xs leading-tight truncate max-w-full">{baseName(path)}</span>
+          {!compact && (
+            <span className="text-xs leading-tight truncate max-w-full">{baseName(path)}</span>
+          )}
         </div>
       )}
     </div>

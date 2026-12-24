@@ -24,6 +24,7 @@ const undoDisplayCount = vi.fn();
 const getOsLocale = vi.fn();
 
 vi.mock('./lib/tauri', () => ({
+  getTimeline: () => Promise.resolve(null),
   getSetting: (...a: unknown[]) => getSetting(...a),
   getLastDirectoryPath: (...a: unknown[]) => getLastDirectoryPath(...a),
   restorePlaylist: (...a: unknown[]) => restorePlaylist(...a),

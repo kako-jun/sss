@@ -287,9 +287,9 @@ async function waitForOverlayOpaque(page) {
         }
         return o;
       };
-      const bar = document.querySelector('.fixed.bottom-6');
+      const bar = document.querySelector('[data-overlay="bar"]');
       const photos = [...document.querySelectorAll('img')].filter(
-        (i) => i.alt !== 'SSS Logo' && !i.closest('.fixed.bottom-6') && i.naturalWidth > 0,
+        (i) => i.alt !== 'SSS Logo' && !i.closest('[data-overlay="bar"]') && i.naturalWidth > 0,
       );
       return !!bar && eff(bar) === 1 && photos.length > 0 && photos.every((i) => eff(i) === 1);
     },
@@ -321,7 +321,7 @@ async function measureOverlayContrast(page) {
         opacity: effOpacity(el),
       });
     };
-    const bar = document.querySelector('.fixed.bottom-6 > div');
+    const bar = document.querySelector('[data-overlay="bar"] > div');
     const info = bar && bar.querySelector('div[title]');
     if (info) {
       // #114: 要素は data-overlay で引く（ファイル名は前半/後半の2要素に分かれるため外側を測る）。
@@ -558,13 +558,13 @@ async function realMouseClickByTitle(page, title) {
 }
 
 /**
- * フローティング操作バー（`.bottom-6`）を包むidleフェード用ラッパー要素の
+ * フローティング操作バー（`[data-overlay="bar"]`）を包むidleフェード用ラッパー要素の
  * 実際のcomputed opacityを返す。CLAUDE.md絶対ルール1: 可視判定はプロパティ
  * ではなく実ブラウザのcomputed styleで行う。
  */
 async function getOverlayBarWrapperOpacity(page) {
   return page.evaluate(() => {
-    const bar = document.querySelector('.bottom-6');
+    const bar = document.querySelector('[data-overlay="bar"]');
     const wrapper = bar ? bar.parentElement : null;
     return wrapper ? Number(getComputedStyle(wrapper).opacity) : null;
   });
@@ -1049,6 +1049,85 @@ async function inputForcedColorsScenario(page) {
 }
 
 const scenarios = [
+  {
+    // #183: 再生順のサムネイル列。10万件でも見える分だけ描き、クリックで飛び、
+    // ホイール/ドラッグではスクロールするだけ。E2E_SHOT_DIR があれば画像を残す。
+    name: 'filmstrip shows playback order, scrolls and jumps, staying light at 100k (#183)',
+    hash: 'film',
+    async run(page) {
+      const shot = async (name) => {
+        if (process.env.E2E_SHOT_DIR) {
+          await page.screenshot({ path: `${process.env.E2E_SHOT_DIR}/${name}.png` });
+        }
+      };
+      const strip = '[data-overlay="filmstrip"]';
+      await page.waitForTimeout(1000);
+      await wakeFromIdle(page);
+      await page.waitForSelector(`${strip} button[aria-current="true"] img`);
+      const box = await page.locator(strip).boundingBox();
+      const center = async (i) => {
+        const b = await page.locator(`${strip} button[data-index="${i}"]`).boundingBox();
+        return b.x + b.width / 2;
+      };
+      const centered = Math.abs((await center(50)) - (box.x + box.width / 2)) < 2;
+      const rendered = await page.locator(`${strip} button`).count();
+      await page.mouse.move(box.x + box.width / 2 + 200, box.y + box.height / 2);
+      await page.waitForTimeout(600);
+      await shot('1-strip');
+
+      // ホイールとドラッグはスクロールだけ（飛ばない）
+      const left = () => page.locator(strip).evaluate((el) => el.scrollLeft);
+      const before = await left();
+      await page.mouse.wheel(0, 680);
+      await page.waitForTimeout(500);
+      const wheeled = (await left()) - before;
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 - 140, box.y + box.height / 2, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(500);
+      const dragged = (await left()) - before - wheeled;
+      const noJumpByScroll = (await countCalls(page, 'jump_to_timeline')) === 0;
+      await shot('2-scrolled');
+
+      // クリックで飛ぶと、そこが中央（今）になる
+      const target = page.locator(`${strip} button[data-index="66"]`);
+      const name = await target.getAttribute('title');
+      await target.click();
+      await page.waitForSelector(`${strip} button[data-index="66"][aria-current="true"]`);
+      await page.waitForTimeout(800);
+      const jumped = (await countCalls(page, 'jump_to_timeline')) === 1 && name === '66.png';
+      const recentered = Math.abs((await center(66)) - (box.x + box.width / 2)) < 2;
+      await shot('3-jumped');
+
+      // ホバー中は自動で次へ進まない
+      const nextBefore = await countCalls(page, 'get_next_image');
+      await page.waitForTimeout(5800);
+      const held = (await countCalls(page, 'get_next_image')) === nextBefore;
+
+      const pass =
+        centered &&
+        rendered < 80 &&
+        wheeled > 600 &&
+        dragged > 100 &&
+        noJumpByScroll &&
+        jumped &&
+        recentered &&
+        held;
+      return {
+        pass,
+        detail: JSON.stringify({
+          centered,
+          rendered,
+          wheeled,
+          dragged,
+          noJumpByScroll,
+          jumped,
+          recentered,
+          held,
+        }),
+      };
+    },
+  },
   {
     // #65レビューM1(must): 画像→動画→動画→画像と回すあいだ、動画が
     // autoplay で再生され続ける（永久停止しない）ことを確認する。
@@ -4077,7 +4156,7 @@ const scenarios = [
           await page.goto('about:blank');
           await page.goto(`${BASE_URL}/#bar?${query}`);
           await page.reload();
-          await page.waitForSelector('.fixed.bottom-6 div[title]', { timeout: 15000 });
+          await page.waitForSelector('[data-overlay="bar"] div[title]', { timeout: 15000 });
           await page.waitForTimeout(500);
           await page.mouse.move(w / 2, h / 2 - 50);
           await page.mouse.move(w / 2 + 1, h / 2 - 49);
@@ -4156,7 +4235,9 @@ const scenarios = [
         await page.goto('about:blank');
         await page.goto(`${BASE_URL}/#bar?${q}`);
         await page.reload();
-        await page.waitForSelector('.fixed.bottom-6 [data-overlay="filename"]', { timeout: 15000 });
+        await page.waitForSelector('[data-overlay="bar"] [data-overlay="filename"]', {
+          timeout: 15000,
+        });
         await page.waitForTimeout(500);
         await page.mouse.move(400, 250);
         await page.mouse.move(401, 251);
@@ -4167,7 +4248,7 @@ const scenarios = [
         // 揃わず、空白部分から始めると選択が空になるため。行の外にはみ出す部分は行幅で切る。
         const box = () =>
           page.evaluate(() => {
-            const row = document.querySelector('.fixed.bottom-6 [data-overlay="filename"]');
+            const row = document.querySelector('[data-overlay="bar"] [data-overlay="filename"]');
             const rg = document.createRange();
             rg.selectNodeContents(row);
             const t = rg.getBoundingClientRect();
@@ -4176,7 +4257,7 @@ const scenarios = [
           });
         // 1. 要素全選択 / 情報クラスタ全体
         got.range = await page.evaluate(() => {
-          const el = document.querySelector('.fixed.bottom-6 [data-overlay="filename"]');
+          const el = document.querySelector('[data-overlay="bar"] [data-overlay="filename"]');
           const g = window.getSelection();
           const rg = document.createRange();
           rg.selectNodeContents(el);
@@ -4185,7 +4266,7 @@ const scenarios = [
           return g.toString();
         });
         got.cluster = await page.evaluate(() => {
-          const el = document.querySelector('.fixed.bottom-6 div[title]');
+          const el = document.querySelector('[data-overlay="bar"] div[title]');
           const g = window.getSelection();
           const rg = document.createRange();
           rg.selectNodeContents(el);
@@ -4255,7 +4336,7 @@ const scenarios = [
  * 参照しない。
  */
 function measureOverlayName() {
-  const info = document.querySelector('.fixed.bottom-6 div[title]');
+  const info = document.querySelector('[data-overlay="bar"] div[title]');
   if (!info) return null;
   const bar = info.closest('.fixed');
   const name = info.querySelector('[data-overlay="filename"]');

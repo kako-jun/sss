@@ -59,6 +59,20 @@ export interface RecentImage {
 }
 
 // 設定画面サムネイルの取得結果（#67）。静止画は縮小済み JPEG のパス、動画はサムネイル無し。
+// 再生順の一覧（#183）
+export interface TimelineItem {
+  index: number;
+  path: string;
+  isVideo: boolean;
+  excluded: boolean;
+}
+
+export interface TimelineWindow {
+  total: number;
+  current: number | null;
+  items: TimelineItem[];
+}
+
 export type ThumbnailResult = { kind: 'image'; path: string } | { kind: 'video' };
 
 // 除外ルール1件（"glob": 通常のglobパターン・末尾 `/` はディレクトリ名照合。

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getNextImage, getPreviousImage, undoDisplayCount } from '../lib/tauri';
+import { getNextImage, getPreviousImage, jumpToTimeline, undoDisplayCount } from '../lib/tauri';
 import type { ImageInfo, ImageNavigationResult } from '../types';
 import { clampDisplayInterval, mediaWatchdogMs } from '../constants';
 
@@ -457,6 +457,33 @@ export function useSlideshow(
   loadPreviousImageRef.current = loadPreviousImage;
 
   /**
+   * サムネイル列で選んだ画像へ飛ぶ（#183）。`index`/`path` が古ければ何も起きない。
+   * 読み込めなかった場合は次の画像へ進む。
+   */
+  const jumpTo = useCallback(
+    async (index: number, path: string) => {
+      if (inFlightRef.current) return;
+      lastDirectionRef.current = 'next';
+      inFlightRef.current = true;
+      const myId = ++requestIdRef.current;
+      setIsLoading(true);
+      let outcome: 'stop' | 'retry' = 'stop';
+      try {
+        const result = await jumpToTimeline(index, path);
+        if (myId !== requestIdRef.current) return;
+        outcome = applyNextResult(result);
+      } catch (err) {
+        if (myId === requestIdRef.current) setNotice({ kind: 'error', message: String(err) });
+      } finally {
+        inFlightRef.current = false;
+        if (myId === requestIdRef.current) setIsLoading(false);
+      }
+      if (outcome === 'retry') await loadNextImageRef.current();
+    },
+    [applyNextResult],
+  );
+
+  /**
    * `<img>`/`<video>` の `onError` や、`error`/`rootUnavailable` 通知後の自動
    * 再試行から呼ぶ（#65レビュー質問決定）。直近に呼んだ方向（`lastDirectionRef`）を
    * 引き継いで続行する: 「前へ」で戻っている途中に `onError` になった場合は
@@ -602,6 +629,7 @@ export function useSlideshow(
     progressDurationMs,
     loadNextImage,
     loadPreviousImage,
+    jumpTo,
     continueInLastDirection,
     initialize,
     handleMediaReady,
